@@ -12,6 +12,10 @@ fn hex(s: &str) -> Vec<u8> {
 fn cli_x64() -> Vec<u8> {
     hex("48 85 c0 0f 84 0d 02 00 00 80 78 08 00 0f 85 03 02 00 00 e8 68 f1 fd ff 48 89 84 24 80 00 00 00 48 89 5c 24 50 48 89 4c 24 70")
 }
+fn cli_x64_134() -> Vec<u8> {
+    // Linux x64 CLI 1.3.4, ServerBackend.handleAuthResult.func1.
+    hex("48 85 c0 0f 84 18 02 00 00 80 78 08 00 0f 85 0e 02 00 00 e8 28 3e fd ff 48 89 84 24 d8 00 00 00 48 89 9c 24 e0 00 00 00 48 89 8c 24 e8 00 00 00 48 89 bc 24 f0 00 00 00")
+}
 fn cli_arm() -> Vec<u8> {
     hex("e1 18 00 b5 c0 0d 00 b4 01 20 40 39 81 0d 00 37 be 94 ff 97 e0 4b 00 f9 e1 33 00 f9 e2 43 00 f9")
 }
@@ -77,7 +81,11 @@ fn fat(a: &[u8], b: &[u8]) -> Vec<u8> {
 }
 #[test]
 fn all_supported_formats_and_architectures() {
-    for (code, machine, cpu) in [(cli_x64(), 0x3e, 0x01000007), (cli_arm(), 0xb7, 0x0100000c)] {
+    for (code, machine, cpu) in [
+        (cli_x64(), 0x3e, 0x01000007),
+        (cli_x64_134(), 0x3e, 0x01000007),
+        (cli_arm(), 0xb7, 0x0100000c),
+    ] {
         for data in [
             elf(&code, machine),
             pe(&code, if machine == 0x3e { 0x8664 } else { 0xaa64 }),
@@ -117,13 +125,55 @@ fn universal_mixed_state_is_rejected() {
 }
 #[test]
 fn duplicate_and_mixed_signatures_are_rejected() {
-    let mut code = cli_x64();
-    code.extend(cli_x64());
-    assert!(engine::inspect(&elf(&code, 0x3e), Kind::Cli).is_err());
-    let patched = engine::patched_bytes(&elf(&cli_x64(), 0x3e), Kind::Cli).unwrap();
-    let mut code = cli_x64();
-    code.extend(&patched[512..]);
-    assert!(engine::inspect(&elf(&code, 0x3e), Kind::Cli).is_err());
+    for first in [cli_x64(), cli_x64_134()] {
+        for second in [cli_x64(), cli_x64_134()] {
+            for patched in [false, true] {
+                let mut code = first.clone();
+                if patched {
+                    let second = engine::patched_bytes(&elf(&second, 0x3e), Kind::Cli).unwrap();
+                    code.extend(&second[512..]);
+                } else {
+                    code.extend(&second);
+                }
+                assert!(engine::inspect(&elf(&code, 0x3e), Kind::Cli).is_err());
+            }
+        }
+    }
+}
+#[test]
+fn cli_134_changes_only_the_eligibility_comparison() {
+    let original = elf(&cli_x64_134(), 0x3e);
+    let mut expected = original.clone();
+    expected[521..525].copy_from_slice(&hex("48 85 c0 90"));
+    assert_eq!(
+        engine::patched_bytes(&original, Kind::Cli).unwrap(),
+        expected
+    );
+    assert_eq!(
+        engine::inspect(&expected, Kind::Cli).unwrap().state,
+        State::Patched
+    );
+    // A nearby eligibility comparison with different return-value stores is
+    // not sufficient evidence to patch an unknown function.
+    let mut unknown = cli_x64_134();
+    unknown[36] = 0xe1;
+    assert!(engine::inspect(&elf(&unknown, 0x3e), Kind::Cli).is_err());
+}
+
+#[test]
+fn cli_134_patch_restore_preserves_the_original() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("agy");
+    let original = elf(&cli_x64_134(), 0x3e);
+    fs::write(&path, &original).unwrap();
+    assert!(engine::change(&path, Kind::Cli, false).unwrap());
+    assert!(!engine::change(&path, Kind::Cli, false).unwrap());
+    assert_eq!(
+        fs::read(engine::sidecar(&path, ".agybak")).unwrap(),
+        original
+    );
+    assert!(engine::change(&path, Kind::Cli, true).unwrap());
+    assert_eq!(fs::read(&path).unwrap(), original);
 }
 #[test]
 fn data_section_matches_are_ignored() {

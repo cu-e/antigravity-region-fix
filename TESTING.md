@@ -2,6 +2,16 @@
 
 Date: September 13, 2026. Version: 0.2.0.
 
+## CLI compatibility update — October 13, 2026
+
+- Added an x64 signature verified against Linux CLI 1.2.14 and 1.3.4. The same `ServerBackend.handleAuthResult.func1` gate still compares the eligibility byte at `[rax+8]`; the surrounding return-value stores changed. The patch still replaces only that four-byte comparison and requires exactly one recognized gate.
+- `cargo test --locked`: 21 tests passed (2 unit tests and 19 integration tests). Regression tests cover the new instruction sequence, exact patch bytes, rejection of nearby unrelated code, duplicate/mixed old and new gates, and backup/restore.
+- `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings` and the native release build passed.
+- Copies of actual Linux x64 CLI 1.2.1, 1.2.14 and 1.3.4 binaries passed wrapper `--version`/`--help`, cache reuse, repeated patching and byte-for-byte restoration. Each patch changed exactly four bytes; source binaries were unchanged during these checks.
+- CLI 1.3.4 original SHA-256: `5b93565c5f04ea4f7b79d49d5c3237449bf6ce47b6779e8cf46c1fae97957c98`. Patch file offset: `0x8740189`.
+
+These checks do not verify authenticated service access or the new CLI signature on native Windows, macOS or ARM64.
+
 ## Linux x64
 
 - `cargo test --locked`: 19 tests passed (2 unit tests and 17 integration tests).
