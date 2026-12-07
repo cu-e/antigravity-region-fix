@@ -57,7 +57,7 @@ cargo build --release --locked --bins
 
 ### Запуск CLI
 
-Используйте `pagy` вместо `agy`. Все флаги и аргументы передаются напрямую:
+Используйте `pagy` вместо `agy`. Все флаги и аргументы, кроме параметра wrapper `--proxy`, передаются напрямую:
 
 ```sh
 pagy
@@ -65,6 +65,19 @@ pagy --help
 pagy models
 pagy --mode plan --print "Hello"
 ```
+
+### Прокси
+
+```sh
+pagy --proxy 'socks5://user:password@host:1080'
+pagy --proxy 'socks5://host:1080' --model gemini-3.8-flash-high
+```
+
+Поддерживается и `--proxy=URL`, а также схемы `socks5h://`, `http://`, `https://`.
+Параметр задаёт переменные прокси только для запускаемого CLI, переопределяя
+унаследованные настройки прокси и `NO_PROXY`. Без него окружение не меняется.
+После `--` все аргументы передаются в CLI буквально. Пароль не сохраняется
+wrapper в настройках, но команда может попасть в историю оболочки.
 
 ### Управление патчами
 
@@ -86,6 +99,35 @@ antigravity-region-fix restore all
 # Удаление
 antigravity-region-fix uninstall
 ```
+
+## Ошибки региона при запросе к API
+
+Патч меняет только локальную проверку допуска. Успешное применение патча, вход
+и даже `pagy models` не подтверждают доступ к генерации для каждой модели.
+
+Если запрос возвращает `FAILED_PRECONDITION: User location is not supported for the API use`,
+проверьте реальную генерацию, а не применяйте патч повторно:
+
+```sh
+pagy --mode plan --print-timeout 45s --print "Reply with exactly OK. Do not use tools."
+# Явный выбор доступной альтернативы:
+pagy --model claude-sonnet-5-5-low
+```
+
+На Linux CLI 1.5.2 при проверке 10 ноября 2026 года Gemini 3.8 Flash и Gemini 4
+Argon возвращали эту ошибку, а Claude Sonnet 5.5 (Low) отвечал `OK` с тем же
+аккаунтом и патчем. Результат зависит от аккаунта и сети. В журнале CLI также
+зафиксирован ответ `LOCATION_NOT_ELIGIBLE`, `detected_location: RU` от
+`aicode.googleapis.com`.
+
+[CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI/blob/main/internal/runtime/executor/antigravity_executor_request.go)
+использует `daily-cloudcode-pa.googleapis.com` для потребительских аккаунтов;
+этот CLI уже обращается к нему для запросов Code Assist. Одна замена адреса
+не подтверждает исправление. `USE_AICODE=false` и два доступных локальных
+прокси также не устранили ошибку генерации Gemini в этом окружении. Для Gemini
+остаётся нужен сетевой маршрут, который принимает API Google; проверяйте его
+реальным запросом Gemini. `pagy` наследует стандартные `HTTPS_PROXY` / `HTTP_PROXY`
+и не выбирает прокси автоматически.
 
 ## Пути и переменные окружения
 

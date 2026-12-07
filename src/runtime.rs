@@ -282,7 +282,7 @@ pub fn prepare_cli(path: &Path) -> Result<()> {
     }
     let changed = engine::change(path, Kind::Cli, false)?;
     if changed {
-        eprintln!("pagy: compatible CLI patch applied; original saved as .agybak");
+        eprintln!("pagy: local eligibility patch applied; original saved as .agybak; API region checks still apply");
     }
     let final_stamp = stamp(path)?;
     if !changed {
@@ -294,11 +294,62 @@ pub fn prepare_cli(path: &Path) -> Result<()> {
     engine::atomic_write(&cached, &serde_json::to_vec(&final_stamp)?, None)?;
     Ok(())
 }
+fn launch_options(args: Vec<OsString>) -> Result<(Vec<OsString>, Option<OsString>)> {
+    let mut forwarded = Vec::new();
+    let mut proxy = None;
+    let mut args = args.into_iter();
+    while let Some(arg) = args.next() {
+        if arg == "--" {
+            forwarded.push(arg);
+            forwarded.extend(args);
+            break;
+        }
+        let value = if arg == "--proxy" {
+            Some(args.next().context("Missing URL after --proxy")?)
+        } else {
+            arg.to_str()
+                .and_then(|s| s.strip_prefix("--proxy="))
+                .map(OsString::from)
+        };
+        if let Some(value) = value {
+            let url = value.to_str().context("Proxy URL must be UTF-8")?;
+            ensure!(
+                ["socks5://", "socks5h://", "http://", "https://"]
+                    .iter()
+                    .any(|prefix| url
+                        .strip_prefix(prefix)
+                        .is_some_and(|rest| !rest.is_empty()))
+                    && !url.chars().any(char::is_whitespace),
+                "--proxy requires a socks5://, socks5h://, http:// or https:// URL"
+            );
+            proxy = Some(value);
+        } else {
+            forwarded.push(arg);
+        }
+    }
+    Ok((forwarded, proxy))
+}
+
 pub fn launch(args: Vec<OsString>) -> Result<()> {
+    let (args, proxy) = launch_options(args)?;
     let path = resolve(Kind::Cli, None)?;
     prepare_cli(&path)?;
     let mut command = Command::new(path);
     command.args(args);
+    if let Some(proxy) = proxy {
+        for key in [
+            "HTTPS_PROXY",
+            "HTTP_PROXY",
+            "ALL_PROXY",
+            "https_proxy",
+            "http_proxy",
+            "all_proxy",
+        ] {
+            command.env(key, &proxy);
+        }
+        // An explicit proxy takes precedence over inherited bypass rules.
+        command.env("NO_PROXY", "").env("no_proxy", "");
+    }
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;

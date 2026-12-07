@@ -2,6 +2,32 @@
 
 Date: September 13, 2026. Version: 0.2.0.
 
+## Proxy launch option — November 13, 2026
+
+- Added `pagy --proxy URL` and `pagy --proxy=URL` for SOCKS5, SOCKS5h, HTTP and HTTPS proxies. The option overrides proxy variables and bypass rules in the child environment only; arguments after `--` remain literal.
+- Extended the compiled native wrapper probe to check both option forms, authenticated proxy URLs, all six proxy environment variables, inherited proxy/NO_PROXY overrides, argument forwarding and exit status. Missing/empty/unsupported URLs fail without printing credentials.
+- All 24 tests, formatting, Clippy with warnings denied and the release build passed. This verifies launch configuration, not availability of an external proxy or model API.
+
+## Authenticated generation check — November 10, 2026
+
+- Reproduced the reported API error on the actual installed Linux x64 CLI 1.5.2 with the recognized eligibility patch applied.
+- Gemini 3.8 Flash (High) and Gemini 4 Argon (Low) failed with `FAILED_PRECONDITION` and HTTP 400. CLI logs separately recorded an AICode configuration request rejected with `LOCATION_NOT_ELIGIBLE`, `detected_location: RU`.
+- `USE_AICODE=false` did not resolve Gemini generation. HTTP proxy listeners on localhost ports 40829 and 32859 also failed to resolve it; port 10808 timed out during startup and the diagnostic process was terminated.
+- Claude Sonnet 5.5 (Low) returned `OK` both with `USE_AICODE=false` and with the normal environment. These were authenticated generation checks, not merely `--help` or model-list checks.
+- The installed user's default model was changed from Gemini 3.8 Flash (High) to Claude Sonnet 5.5 (Low), with the original settings backed up next to `settings.json`. This is a working model alternative, not a Gemini regional bypass.
+- The patch notification now explicitly distinguishes local eligibility from API region checks. No additional binary patch or automatic model fallback was introduced.
+- A final request through `pagy` without `--model` returned `OK` after changing the saved model. `cargo fmt --check`, all 24 tests and `cargo clippy --locked --all-targets -- -D warnings` passed. The release build and installation passed; the installed wrapper also returned `OK` with the saved default model.
+
+## CLI compatibility update — October 16, 2026
+
+- Added an x64 signature for Linux CLI 1.4.0. After retry handling, `ServerBackend.handleAuthResult.func1` keeps the result in `rcx` and checks `[rcx+8]`. Only that four-byte comparison is replaced; the error and nil-result guards, calls and return-value stores remain intact.
+- `cargo test --locked`: 24 tests passed on Linux x64 (2 unit tests and 22 integration tests). The new native probe executes error, nil-result, eligible and ineligible paths before and after patching, verifying that error handling and nil checks retain their behavior. Fixtures also cover exact edits, unrelated code rejection, mixed/duplicate signatures and restoration.
+- `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings` and the native release build passed.
+- Copies of actual Linux x64 CLI 1.4.0 and 1.3.5 binaries passed wrapper `--version`/`--help`, cache reuse, repeated patching and byte-for-byte restoration. Each patch changed exactly four bytes; source binaries were unchanged during these checks.
+- CLI 1.4.0 original SHA-256: `60e72242f07c131f75afcd9a9e425d6ee097a1a1b3190ea98ae78fa4180bbfa8`. Patch file offset: `0x8bfda32`.
+
+Authenticated service access and the new signature on native Windows, macOS or ARM64 were not tested.
+
 ## CLI compatibility update — October 13, 2026
 
 - Added an x64 signature verified against Linux CLI 1.2.14 and 1.3.4. The same `ServerBackend.handleAuthResult.func1` gate still compares the eligibility byte at `[rax+8]`; the surrounding return-value stores changed. The patch still replaces only that four-byte comparison and requires exactly one recognized gate.

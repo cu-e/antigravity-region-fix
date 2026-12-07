@@ -16,6 +16,10 @@ fn cli_x64_134() -> Vec<u8> {
     // Linux x64 CLI 1.3.4, ServerBackend.handleAuthResult.func1.
     hex("48 85 c0 0f 84 18 02 00 00 80 78 08 00 0f 85 0e 02 00 00 e8 28 3e fd ff 48 89 84 24 d8 00 00 00 48 89 9c 24 e0 00 00 00 48 89 8c 24 e8 00 00 00 48 89 bc 24 f0 00 00 00")
 }
+fn cli_x64_140() -> Vec<u8> {
+    // Linux x64 CLI 1.4.0, ServerBackend.handleAuthResult.func1.
+    hex("48 85 c0 0f 85 54 03 00 00 48 85 c9 0f 84 1e 02 00 00 80 79 08 00 0f 85 14 02 00 00 48 89 c8 90 e8 1b db fc ff 48 89 84 24 e0 00 00 00 48 89 9c 24 e8 00 00 00 48 89 8c 24 f0 00 00 00 48 89 bc 24 f8 00 00 00")
+}
 fn cli_arm() -> Vec<u8> {
     hex("e1 18 00 b5 c0 0d 00 b4 01 20 40 39 81 0d 00 37 be 94 ff 97 e0 4b 00 f9 e1 33 00 f9 e2 43 00 f9")
 }
@@ -84,6 +88,7 @@ fn all_supported_formats_and_architectures() {
     for (code, machine, cpu) in [
         (cli_x64(), 0x3e, 0x01000007),
         (cli_x64_134(), 0x3e, 0x01000007),
+        (cli_x64_140(), 0x3e, 0x01000007),
         (cli_arm(), 0xb7, 0x0100000c),
     ] {
         for data in [
@@ -125,8 +130,8 @@ fn universal_mixed_state_is_rejected() {
 }
 #[test]
 fn duplicate_and_mixed_signatures_are_rejected() {
-    for first in [cli_x64(), cli_x64_134()] {
-        for second in [cli_x64(), cli_x64_134()] {
+    for first in [cli_x64(), cli_x64_134(), cli_x64_140()] {
+        for second in [cli_x64(), cli_x64_134(), cli_x64_140()] {
             for patched in [false, true] {
                 let mut code = first.clone();
                 if patched {
@@ -174,6 +179,137 @@ fn cli_134_patch_restore_preserves_the_original() {
     );
     assert!(engine::change(&path, Kind::Cli, true).unwrap());
     assert_eq!(fs::read(&path).unwrap(), original);
+}
+#[test]
+fn cli_140_changes_only_the_eligibility_comparison() {
+    let original = elf(&cli_x64_140(), 0x3e);
+    let mut expected = original.clone();
+    expected[530..534].copy_from_slice(&hex("48 85 c9 90"));
+    assert_eq!(
+        engine::patched_bytes(&original, Kind::Cli).unwrap(),
+        expected
+    );
+    assert_eq!(
+        engine::inspect(&expected, Kind::Cli).unwrap().state,
+        State::Patched
+    );
+    // Require the error guard, the nil-result guard, the result register and
+    // the surrounding return-value stores, not just any eligibility compare.
+    for offset in [4, 12, 19, 30, 41] {
+        let mut unknown = cli_x64_140();
+        unknown[offset] ^= 1;
+        assert!(engine::inspect(&elf(&unknown, 0x3e), Kind::Cli).is_err());
+    }
+}
+
+#[test]
+fn cli_140_patch_restore_preserves_the_original() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("agy");
+    let original = elf(&cli_x64_140(), 0x3e);
+    fs::write(&path, &original).unwrap();
+    assert!(engine::change(&path, Kind::Cli, false).unwrap());
+    assert!(!engine::change(&path, Kind::Cli, false).unwrap());
+    assert_eq!(
+        fs::read(engine::sidecar(&path, ".agybak")).unwrap(),
+        original
+    );
+    assert!(engine::change(&path, Kind::Cli, true).unwrap());
+    assert_eq!(fs::read(&path).unwrap(), original);
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn cli_140_native_gate_preserves_error_and_nil_paths() {
+    use std::process::Command;
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("gate.rs");
+    let executable = dir.path().join("agy");
+    // Execute the new gate with synthetic auth results, without a service
+    // connection. Force long jumps to retain the real instruction encoding.
+    fs::write(
+        &source,
+        r#"
+use std::arch::global_asm;
+global_asm!(r"
+.text
+.global eligibility_probe
+.type eligibility_probe,@function
+eligibility_probe:
+    sub rsp, 0x108
+    mov rax, rdi
+    mov rcx, rsi
+    test rax, rax
+    .byte 0x0f, 0x85
+    .long 2f - . - 4
+    test rcx, rcx
+    .byte 0x0f, 0x84
+    .long 3f - . - 4
+    cmp byte ptr [rcx+8], 0
+    .byte 0x0f, 0x85
+    .long 3f - . - 4
+    mov rax, rcx
+    nop
+    call 5f
+    mov [rsp+0xe0], rax
+    mov [rsp+0xe8], rbx
+    mov [rsp+0xf0], rcx
+    mov [rsp+0xf8], rdi
+    mov eax, 1
+    jmp 4f
+2:
+    mov eax, 2
+    jmp 4f
+3:
+    xor eax, eax
+4:
+    add rsp, 0x108
+    ret
+5:
+    ret
+");
+unsafe extern "C" { fn eligibility_probe(error: usize, result: *const u8) -> u32; }
+fn main() {
+    let eligible = [1u8; 9];
+    let ineligible = [0u8; 9];
+    let cases = [
+        (0, std::ptr::null()),
+        (0, eligible.as_ptr()),
+        (0, ineligible.as_ptr()),
+        (1, std::ptr::null()),
+        (1, ineligible.as_ptr()),
+    ];
+    let results = cases.map(|(error, result)| unsafe { eligibility_probe(error, result) });
+    println!("{results:?}");
+}
+"#,
+    )
+    .unwrap();
+    let compiled = Command::new("rustc")
+        .arg(&source)
+        .arg("-o")
+        .arg(&executable)
+        .output()
+        .unwrap();
+    assert!(
+        compiled.status.success(),
+        "{}",
+        String::from_utf8_lossy(&compiled.stderr)
+    );
+    let original = Command::new(&executable).output().unwrap();
+    assert!(original.status.success());
+    assert_eq!(original.stdout, b"[0, 0, 1, 2, 2]\n");
+    let patched = Command::new(env!("CARGO_BIN_EXE_pagy"))
+        .env("PAGY_AGY", &executable)
+        .env("PAGY_STATE_DIR", dir.path().join("state"))
+        .output()
+        .unwrap();
+    assert!(
+        patched.status.success(),
+        "{}",
+        String::from_utf8_lossy(&patched.stderr)
+    );
+    assert_eq!(patched.stdout, b"[0, 0, 0, 2, 2]\n");
 }
 #[test]
 fn data_section_matches_are_ignored() {
@@ -369,6 +505,9 @@ fn main() {
     for arg in std::env::args_os().skip(1) { println!("{}", encode(&arg)); }
     println!("cwd:{}",encode(std::env::current_dir().unwrap().as_os_str()));
     println!("env:{}",std::env::var("PAGY_TEST_MARKER").unwrap());
+    for key in ["HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "https_proxy", "http_proxy", "all_proxy", "NO_PROXY", "no_proxy"] {
+        println!("proxy:{key}={}",std::env::var(key).unwrap_or_default());
+    }
     let mut input=String::new(); std::io::stdin().read_to_string(&mut input).unwrap();
     println!("stdin:{}",encode(OsStr::new(&input))); eprintln!("probe-stderr"); std::process::exit(19);
 }
@@ -437,6 +576,59 @@ fn main() {
     assert_eq!(wrapped.status.code(), direct.status.code());
     assert_eq!(wrapped.stdout, direct.stdout);
     assert_eq!(wrapped.stderr, direct.stderr);
+
+    let wrapper = env!("CARGO_BIN_EXE_pagy");
+    let proxy = "socks5://test:password@127.0.0.1:1080";
+    for options in [
+        vec!["--proxy", proxy],
+        vec!["--proxy=socks5://test:password@127.0.0.1:1080"],
+    ] {
+        let output = Command::new(wrapper)
+            .args(options)
+            .args(["--model", "example", "--", "--proxy", "literal"])
+            .env("PAGY_AGY", &executable)
+            .env("PAGY_STATE_DIR", dir.path().join("state"))
+            .env("PAGY_TEST_MARKER", "value")
+            .env("HTTPS_PROXY", "http://inherited.invalid:8080")
+            .env("NO_PROXY", "*")
+            .env("no_proxy", "*")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(19));
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        for key in [
+            "HTTPS_PROXY",
+            "HTTP_PROXY",
+            "ALL_PROXY",
+            "https_proxy",
+            "http_proxy",
+            "all_proxy",
+        ] {
+            assert!(stdout.contains(&format!("proxy:{key}={proxy}\n")));
+        }
+        assert!(stdout.contains("proxy:NO_PROXY=\n"));
+        assert!(stdout.contains("proxy:no_proxy=\n"));
+        let forwarded = ["--model", "example", "--", "--proxy", "literal"]
+            .map(|s| {
+                s.as_bytes()
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect::<String>()
+            })
+            .join("\n");
+        assert!(stdout.starts_with(&(forwarded + "\n")));
+    }
+    for options in [
+        vec!["--proxy"],
+        vec!["--proxy="],
+        vec!["--proxy", "ftp://test:secret@host"],
+    ] {
+        let output = Command::new(wrapper).args(options).output().unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(stderr.contains("proxy"));
+        assert!(!stderr.contains("secret"));
+    }
 }
 
 #[test]
