@@ -2,6 +2,14 @@
 
 Date: September 13, 2026. Version: 0.2.0.
 
+## CLI compatibility update — December 15, 2026
+
+- Linux x64 CLI 1.5.30 reads the return values of `IneligibilityFromResult` from the stack. The new signature uses the call and those stack accesses to distinguish `handleAuthResult.func1` from `checkConsumerPlanEligibility`, which shares the same initial checks.
+- All 25 tests passed, including a fixture containing both sequences. Formatting and the release build passed. Clippy completed successfully with a Cargo warning about `plist`, which the macOS code uses.
+- On a copy of the installed CLI, only four bytes changed at file offset `0xcf625d4`. Help output matched the original. Repeated launch and patch operations preserved the file, and restoration reproduced the original byte for byte.
+- Original SHA-256 was `54665b3dac7445b08a0c2807e6db12de03ff5872e3d3adb59f8a0a8b1ead9c78`. The installed `pagy --dangerously-skip-permissions` reached the signed-in interactive prompt. No model request was sent.
+- After the CLI automatically updated to 1.5.31, the wrapper detected the change and applied the same signature at `0xd2ad4b4`. Only the four expected bytes differed from the backup. The same command again reached the signed-in prompt.
+
 ## Proxy launch option — November 13, 2026
 
 - Added `pagy --proxy URL` and `pagy --proxy=URL` for SOCKS5, SOCKS5h, HTTP and HTTPS proxies. The option overrides proxy variables and bypass rules in the child environment only; arguments after `--` remain literal.

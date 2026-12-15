@@ -20,6 +20,10 @@ fn cli_x64_140() -> Vec<u8> {
     // Linux x64 CLI 1.4.0, ServerBackend.handleAuthResult.func1.
     hex("48 85 c0 0f 85 54 03 00 00 48 85 c9 0f 84 1e 02 00 00 80 79 08 00 0f 85 14 02 00 00 48 89 c8 90 e8 1b db fc ff 48 89 84 24 e0 00 00 00 48 89 9c 24 e8 00 00 00 48 89 8c 24 f0 00 00 00 48 89 bc 24 f8 00 00 00")
 }
+fn cli_x64_1530() -> Vec<u8> {
+    // Linux x64 CLI 1.5.30, ServerBackend.handleAuthResult.func1.
+    hex("48 85 c0 0f 85 7e 03 00 00 48 85 c9 0f 84 d0 01 00 00 80 79 08 00 0f 85 c6 01 00 00 48 89 c8 e8 fa 3d fa ff 48 8b 0c 24 48 89 8c 24 a8 00 00 00 48 8b 4c 24 08 48 89 4c 24 60")
+}
 fn cli_arm() -> Vec<u8> {
     hex("e1 18 00 b5 c0 0d 00 b4 01 20 40 39 81 0d 00 37 be 94 ff 97 e0 4b 00 f9 e1 33 00 f9 e2 43 00 f9")
 }
@@ -89,6 +93,7 @@ fn all_supported_formats_and_architectures() {
         (cli_x64(), 0x3e, 0x01000007),
         (cli_x64_134(), 0x3e, 0x01000007),
         (cli_x64_140(), 0x3e, 0x01000007),
+        (cli_x64_1530(), 0x3e, 0x01000007),
         (cli_arm(), 0xb7, 0x0100000c),
     ] {
         for data in [
@@ -130,15 +135,16 @@ fn universal_mixed_state_is_rejected() {
 }
 #[test]
 fn duplicate_and_mixed_signatures_are_rejected() {
-    for first in [cli_x64(), cli_x64_134(), cli_x64_140()] {
-        for second in [cli_x64(), cli_x64_134(), cli_x64_140()] {
+    let variants = [cli_x64(), cli_x64_134(), cli_x64_140(), cli_x64_1530()];
+    for first in &variants {
+        for second in &variants {
             for patched in [false, true] {
                 let mut code = first.clone();
                 if patched {
-                    let second = engine::patched_bytes(&elf(&second, 0x3e), Kind::Cli).unwrap();
+                    let second = engine::patched_bytes(&elf(second, 0x3e), Kind::Cli).unwrap();
                     code.extend(&second[512..]);
                 } else {
-                    code.extend(&second);
+                    code.extend(second);
                 }
                 assert!(engine::inspect(&elf(&code, 0x3e), Kind::Cli).is_err());
             }
@@ -216,6 +222,26 @@ fn cli_140_patch_restore_preserves_the_original() {
     );
     assert!(engine::change(&path, Kind::Cli, true).unwrap());
     assert_eq!(fs::read(&path).unwrap(), original);
+}
+
+#[test]
+fn cli_1530_distinguishes_auth_result_from_consumer_plan() {
+    // checkConsumerPlanEligibility has the same guards and comparison.
+    let consumer = hex("48 85 c0 0f 85 fc 02 00 00 48 85 c9 0f 84 eb 02 00 00 80 79 08 00 0f 85 e1 02 00 00 48 8b 94 24 78 01 00 00 48 8b 02 ff d0 84 c0 0f 85 96 02 00 00 48 8b 84 24 88 00 00 00 e8 62 2a fb ff");
+    assert!(engine::inspect(&elf(&consumer, 0x3e), Kind::Cli).is_err());
+    let offset = 512 + consumer.len() + 18;
+    let original = elf(&[consumer, cli_x64_1530()].concat(), 0x3e);
+    let mut expected = original.clone();
+    expected[offset..offset + 4].copy_from_slice(&hex("48 85 c9 90"));
+    assert_eq!(
+        engine::patched_bytes(&original, Kind::Cli).unwrap(),
+        expected
+    );
+    for index in [4, 12, 19, 30, 31, 44, 57] {
+        let mut unknown = cli_x64_1530();
+        unknown[index] ^= 1;
+        assert!(engine::inspect(&elf(&unknown, 0x3e), Kind::Cli).is_err());
+    }
 }
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
