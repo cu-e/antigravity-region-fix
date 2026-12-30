@@ -843,3 +843,133 @@ fn native_installer_is_reversible_and_rejects_unrelated_commands() {
     );
     assert_eq!(fs::read(path).unwrap(), b"unrelated command");
 }
+
+#[cfg(target_os = "linux")]
+mod linux_discovery {
+    use super::*;
+    use std::{
+        os::unix::fs::{symlink, PermissionsExt},
+        path::Path,
+        process::Command,
+    };
+
+    fn panel(home: &Path) -> Command {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_ppagy"));
+        cmd.env_clear()
+            .env("HOME", home)
+            .env("PAGY_STATE_DIR", home.join("state"))
+            .env("PATH", home.join("bin"));
+        cmd
+    }
+
+    fn file(path: &Path, content: &[u8]) {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, content).unwrap();
+    }
+
+    fn executable(path: &Path) {
+        file(path, b"#!/bin/sh\nprintf '%s' \"$1\"\n");
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    #[test]
+    fn split_desktop_scan_and_launch() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let bin = home.join(".local/bin/antigravity");
+        let root = home.join(".local/opt/Antigravity");
+        let server = root.join("resources/bin/language_server");
+        let original = elf(&hex("80 78 08 00 74 3e 48 8b 4c 24 78 48 89 48 60"), 0x3e);
+        file(&server, &original);
+        executable(&bin);
+        file(&root.join("package.json"), br#"{"version":"2.0.11"}"#);
+        file(
+            &home
+                .join(".local/share/antigravity-patched/Antigravity/resources/bin/language_server"),
+            b"orphan",
+        );
+        let output = panel(home).args(["scan", "app"]).output().unwrap();
+        assert!(output.status.success(), "{:?}", output);
+        let text = String::from_utf8(output.stdout).unwrap();
+        for path in [&bin, &server] {
+            assert!(text.contains(path.to_str().unwrap()), "{text}");
+        }
+        assert!(text.contains("2.0.11"));
+        assert!(!home.join("state").exists());
+        assert_eq!(fs::read(&server).unwrap(), original);
+        let launch = panel(home).args(["app", "hello world"]).output().unwrap();
+        assert_eq!(launch.stdout, b"hello world");
+    }
+
+    #[test]
+    fn unknown_signature_reports_path_without_changing_files_or_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let root = home.join(".local/opt/Antigravity");
+        let server = root.join("resources/bin/language_server");
+        let unknown = elf(&[0x90; 64], 0x3e);
+        file(&server, &unknown);
+        executable(&home.join(".local/bin/antigravity"));
+        let settings = home.join("state/panel.json");
+        let config=br#"{"app":{"executable":"/missing","proxy":"socks5://u:secret@localhost:1080","enabled":true}}"#;
+        file(&settings, config);
+        let output = panel(home).args(["scan", "app"]).output().unwrap();
+        assert!(!output.status.success());
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert!(text.contains(&engine::hash(&unknown)));
+        assert!(text.contains(server.to_str().unwrap()));
+        assert!(!text.contains("secret"));
+        assert!(String::from_utf8_lossy(&output.stderr).contains("0 matches"));
+        assert_eq!(fs::read(server).unwrap(), unknown);
+        assert_eq!(fs::read(settings).unwrap(), config);
+    }
+
+    #[test]
+    fn cli_outside_path_and_ide_symlink() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let cli = home.join(".local/bin/agy");
+        executable(&cli);
+        let root = home.join("Custom IDE");
+        let exe = root.join("bin/antigravity-ide");
+        let main = root.join("resources/app/out/main.js");
+        executable(&exe);
+        file(&main, b"resetIsTierGCPTos(),this.foo.isGoogleInternal");
+        fs::create_dir(home.join("bin")).unwrap();
+        symlink(&exe, home.join("bin/antigravity-ide")).unwrap();
+        let show = panel(home).arg("show").output().unwrap();
+        let text = String::from_utf8(show.stdout).unwrap();
+        for p in [&cli, &exe, &main] {
+            assert!(text.contains(p.to_str().unwrap()), "{text}");
+        }
+    }
+
+    #[test]
+    fn pinned_target_and_launcher_precedence() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let root = home.join("Custom App");
+        let exe = root.join("antigravity");
+        let server = root.join("resources/bin/language_server");
+        executable(&exe);
+        file(&server, b"local");
+        let config = serde_json::json!({"app":{"executable":exe}});
+        file(
+            &home.join("state/panel.json"),
+            config.to_string().as_bytes(),
+        );
+        let other = home.join(".local/opt/Antigravity/resources/bin/language_server");
+        file(&other, b"other");
+        executable(&home.join(".local/bin/antigravity"));
+        for (explicit, expected) in [(false, &server), (true, &other)] {
+            let mut cmd = panel(home);
+            if explicit {
+                cmd.env("PAGY_APP", &other);
+            }
+            let show = cmd.arg("show").output().unwrap();
+            let text = String::from_utf8(show.stdout).unwrap();
+            assert!(text.contains(expected.to_str().unwrap()), "{text}");
+            assert!(text.contains(exe.to_str().unwrap()));
+        }
+    }
+}

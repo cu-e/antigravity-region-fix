@@ -64,6 +64,10 @@ Run `ppagy` in a terminal. Select CLI, Desktop or IDE with **← →** or **1 / 
 - Enable **Legacy login** for persistent Google OAuth. An enabled CLI proxy or legacy login adds `--no-server` unless you explicitly select a server mode.
 - Set **Приложение** to the executable. Desktop and IDE have a separate **Файл патча** path for `language_server` or `main.js`. **Tab / Shift+Tab** cycle through matching paths. **Ctrl+U** clears a field. Save an empty path to restore discovery, or an empty URL to remove it. Explicit `--path-*` options and `PAGY_*` variables override saved paths.
 
+On Linux the panel looks for each application automatically, including split installations with `~/.local/bin/antigravity` and `~/.local/opt/Antigravity/resources/bin/language_server`. Press **A** outside an editor to return the current profile to auto-discovery. The panel only clears manual paths if it finds both files. Proxy and login settings stay unchanged.
+
+Run `ppagy scan app` for a read-only Desktop check or `ppagy scan` for all three clients. The scan ignores manually saved paths, respects environment overrides and reports the version from `package.json` when available. A `0 matches` error means the file was found but the patch signature was not recognized. Include the version and reported SHA-256 when reporting a compatibility problem.
+
 ```sh
 ppagy show  # print profiles with credentials masked
 pagy        # CLI

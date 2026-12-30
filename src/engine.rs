@@ -210,8 +210,12 @@ pub fn inspect(data: &[u8], kind: Kind) -> Result<Inspection> {
             }
         }
         ensure!(
+            !matches.is_empty(),
+            "Файл найден, сигнатура патча не распознана (0 matches)"
+        );
+        ensure!(
             matches.len() == 1,
-            "Executable signature is missing, ambiguous or mixed ({} matches)",
+            "Executable signature is ambiguous or mixed ({} matches)",
             matches.len()
         );
         let (candidate, edit) = matches.remove(0);

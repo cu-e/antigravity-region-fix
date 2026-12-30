@@ -114,7 +114,7 @@ impl Settings {
                     profile.patch_file.clone()
                 }
             });
-        runtime::discover(kind, path)
+        runtime::discover(kind, path, profile.executable.as_deref())
     }
 
     pub fn launcher(&self, kind: Kind) -> Result<PathBuf> {
@@ -127,6 +127,11 @@ impl Settings {
         }
         let target = self.target(kind, None)?;
         let root = runtime::process_root(&target, kind);
+        #[cfg(target_os = "linux")]
+        return crate::discovery::launcher(&root, kind)
+            .context("Выберите исполняемый файл в ppagy");
+
+        #[cfg(not(target_os = "linux"))]
         let names: &[&str] = if cfg!(target_os = "macos") {
             if kind == Kind::App {
                 &["Contents/MacOS/Antigravity"]
@@ -144,6 +149,7 @@ impl Settings {
         } else {
             &["bin/antigravity-ide", "antigravity-ide"]
         };
+        #[cfg(not(target_os = "linux"))]
         names
             .iter()
             .map(|name| root.join(name))

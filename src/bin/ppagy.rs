@@ -28,6 +28,52 @@ fn main() {
     }
 }
 
+// A read-only check of automatic paths. Do not print proxy settings or run
+// executables while discovering the version of an unfamiliar installation.
+fn scan(kind: Kind) -> Result<()> {
+    let auto = Settings::default();
+    println!("[{}]", kind.name());
+    let launcher = auto.launcher(kind);
+    if let Ok(path) = &launcher {
+        println!("Приложение  {}", clean(&path.to_string_lossy()));
+    } else {
+        println!("Приложение  не найдено");
+    }
+    let path = auto.target(kind, None)?;
+    if kind != Kind::Cli {
+        println!("Файл патча  {}", clean(&path.to_string_lossy()));
+        let root = runtime::process_root(&path, kind);
+        for name in ["package.json", "resources/app/package.json"] {
+            let Ok(bytes) = fs::read(root.join(name)) else {
+                continue;
+            };
+            let Ok(json) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+                continue;
+            };
+            if let Some(version) = json.get("version").and_then(|v| v.as_str()) {
+                println!("Версия      {}", clean(version));
+                break;
+            }
+        }
+    }
+    let bytes = fs::read(&path)?;
+    match engine::inspect(&bytes, kind) {
+        Ok(info) => println!(
+            "Патч        {}",
+            if info.state == State::Patched {
+                "установлен"
+            } else {
+                "доступен"
+            }
+        ),
+        Err(err) => {
+            println!("SHA-256     {}", engine::hash(&bytes));
+            return Err(err);
+        }
+    }
+    launcher.map(|_| ())
+}
+
 fn run() -> Result<()> {
     let mut args = env::args_os().skip(1);
     match args
@@ -39,6 +85,20 @@ fn run() -> Result<()> {
         Some("cli") => runtime::launch(args.collect()),
         Some("app" | "desktop") => runtime::launch_desktop(Kind::App, args.collect()),
         Some("ide") => runtime::launch_desktop(Kind::Ide, args.collect()),
+        Some("scan") => {
+            let arg = args.next().unwrap_or_else(|| "all".into());
+            ensure!(args.next().is_none(), "ppagy scan [cli|app|ide|all]");
+            if arg == "all" {
+                for kind in KINDS {
+                    if let Err(e) = scan(kind) {
+                        println!("  {e}");
+                    }
+                }
+                Ok(())
+            } else {
+                scan(Kind::parse(&arg.to_string_lossy())?)
+            }
+        }
         Some("show") => {
             let config = Settings::load()?;
             println!("{}", Settings::path()?.display());
@@ -55,15 +115,20 @@ fn run() -> Result<()> {
                     profile.proxy.as_deref().map(masked).unwrap_or_default(),
                     clean(&path)
                 );
+                if kind != Kind::Cli {
+                    if let Ok(target) = config.target(kind, None) {
+                        println!("      ↳ {}", clean(&target.to_string_lossy()));
+                    }
+                }
             }
             println!("{} Legacy login", dot(config.legacy_login));
             Ok(())
         }
         Some("--help" | "-h") => {
-            println!("ppagy                 Patch Panel\nppagy show            Профили без паролей\nppagy cli|app|ide …   Запустить с сохранённым профилем");
+            println!("ppagy                 Patch Panel\nppagy show            Профили без паролей\nppagy scan [cli|app|ide|all]   Автопоиск и проверка файлов\nppagy cli|app|ide …   Запустить с сохранённым профилем");
             Ok(())
         }
-        Some(_) => bail!("ppagy [show|cli|app|ide]"),
+        Some(_) => bail!("ppagy [show|scan|cli|app|ide]"),
         None => {
             ensure!(
                 io::stdin().is_terminal() && io::stdout().is_terminal(),
@@ -329,6 +394,25 @@ impl Panel {
         self.message = "✓ Сохранено".into();
         Ok(())
     }
+    fn detect_paths(&mut self) -> Result<()> {
+        let kind = self.kind();
+        // Keep both manual overrides if the automatic pair is incomplete.
+        let auto = Settings::default();
+        auto.target(kind, None)
+            .context("Файл патча не найден. Пути сохранены")?;
+        auto.launcher(kind)
+            .context("Приложение не найдено. Пути сохранены")?;
+        let p = self.config.profile(kind);
+        if p.executable.is_some() || p.patch_file.is_some() {
+            self.change(|s| {
+                let p = s.profile_mut(kind);
+                p.executable = None;
+                p.patch_file = None;
+            })?;
+        }
+        self.message = "✓ Автопоиск · пути найдены".into();
+        Ok(())
+    }
     fn apply_edit(&mut self) -> Result<()> {
         let value = self.editor.as_ref().unwrap().value();
         let kind = self.kind();
@@ -461,6 +545,7 @@ impl Panel {
         } else {
             match k {
                 Key::Char('q' | 'Q' | 'й' | 'Й') | Key::Esc => return Ok(Action::Quit),
+                Key::Char('a' | 'A' | 'ф' | 'Ф') => self.detect_paths()?,
                 Key::Left | Key::BackTab => self.tab = (self.tab + 2) % 3,
                 Key::Right | Key::Tab => self.tab = (self.tab + 1) % 3,
                 Key::Char(c @ '1'..='3') => self.tab = (c as u8 - b'1') as usize,
@@ -678,7 +763,16 @@ impl Panel {
             INK,
             &self.message,
         )?;
-        line(14, FAINT, INK, "")?;
+        line(
+            14,
+            FAINT,
+            INK,
+            if self.editor.is_none() && self.confirm.is_none() {
+                "A · вернуть автопоиск путей"
+            } else {
+                ""
+            },
+        )?;
         line(15, WHITE, FOCUS, keys)?;
         queue!(out, ResetColor)?;
         out.flush()?;

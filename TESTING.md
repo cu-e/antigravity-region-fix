@@ -2,6 +2,12 @@
 
 Date: September 13, 2026. Version: 0.2.0.
 
+## Linux path discovery — December 31, 2026
+
+- All 37 tests passed on Linux x64. Formatting, Clippy, release builds and cross-target checks for Windows x64 MSVC and macOS ARM64 passed.
+- In an isolated terminal session, pressing A on Desktop cleared both stale path overrides and preserved the proxy, login option and IDE profile. The scan found the launcher under `~/.local/bin` and the Desktop 2.0.11 server under `~/.local/opt/Antigravity`.
+- A scan of an unrecognized test executable reported its path and SHA-256 without changing the file or settings. The report omitted proxy credentials.
+
 ## Authenticated Desktop and IDE proxies — December 31, 2026
 
 - All 33 tests passed on Linux x64. Formatting, Clippy and the release build passed. Cross-target checks passed for macOS ARM64 and Windows x64 MSVC.

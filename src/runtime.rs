@@ -39,7 +39,11 @@ pub fn resolve(kind: Kind, explicit: Option<PathBuf>) -> Result<PathBuf> {
     Settings::load()?.target(kind, explicit)
 }
 
-pub(crate) fn discover(kind: Kind, explicit: Option<PathBuf>) -> Result<PathBuf> {
+pub(crate) fn discover(
+    kind: Kind,
+    explicit: Option<PathBuf>,
+    _launcher: Option<&Path>,
+) -> Result<PathBuf> {
     if let Some(path) = explicit {
         ensure!(path.is_file(), "Not a file: {}", path.display());
         return Ok(path.canonicalize()?);
@@ -55,19 +59,12 @@ pub(crate) fn discover(kind: Kind, explicit: Option<PathBuf>) -> Result<PathBuf>
         }
     }
     let home = dirs::home_dir().context("No home directory")?;
-    if cfg!(target_os = "linux") && kind != Kind::Cli {
-        let path = home
-            .join(".local/share/antigravity-patched")
-            .join(if kind == Kind::App {
-                "Antigravity/resources/bin/language_server"
-            } else {
-                "Antigravity IDE/resources/app/out/main.js"
-            });
-        if path.is_file() {
-            return Ok(path.canonicalize()?);
-        }
+    #[cfg(target_os = "linux")]
+    if let Some(path) = crate::discovery::target(&home, kind, _launcher) {
+        return Ok(path.canonicalize()?);
     }
     let mut roots = vec![
+        home.join(".local/opt"),
         home.join(".local/share"),
         home.join("Applications"),
         PathBuf::from("/Applications"),
@@ -113,9 +110,14 @@ pub(crate) fn discover(kind: Kind, explicit: Option<PathBuf>) -> Result<PathBuf>
             continue;
         }
         let mut candidates = Vec::new();
-        for entry in fs::read_dir(&root)? {
-            let entry = entry?;
+        let Ok(entries) = fs::read_dir(&root) else {
+            continue;
+        };
+        for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().to_lowercase();
+            if name.contains("backup") || name.contains("rollback") || name.ends_with(".old") {
+                continue;
+            }
             if name.contains("antigravity") || name == "agy" {
                 candidates.push(entry.path());
             }
@@ -128,10 +130,18 @@ pub(crate) fn discover(kind: Kind, explicit: Option<PathBuf>) -> Result<PathBuf>
                 }
             }
         }
+        candidates.sort();
         for candidate in candidates {
             for entry in walkdir::WalkDir::new(candidate)
                 .max_depth(8)
+                .sort_by_file_name()
                 .into_iter()
+                .filter_entry(|e| {
+                    let name = e.file_name().to_string_lossy().to_lowercase();
+                    !name.contains("backup")
+                        && !name.contains("rollback")
+                        && !name.ends_with(".old")
+                })
                 .filter_map(Result::ok)
             {
                 if entry.file_type().is_file()
