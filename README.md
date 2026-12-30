@@ -66,7 +66,9 @@ Run `ppagy` in a terminal. Select CLI, Desktop or IDE with **← →** or **1 / 
 
 On Linux the panel looks for each application automatically, including split installations with `~/.local/bin/antigravity` and `~/.local/opt/Antigravity/resources/bin/language_server`. Press **A** outside an editor to return the current profile to auto-discovery. The panel only clears manual paths if it finds both files. Proxy and login settings stay unchanged.
 
-Run `ppagy scan app` for a read-only Desktop check or `ppagy scan` for all three clients. The scan ignores manually saved paths, respects environment overrides and reports the version from `package.json` when available. A `0 matches` error means the file was found but the patch signature was not recognized. Include the version and reported SHA-256 when reporting a compatibility problem.
+Run `ppagy scan app` for a read-only Desktop check or `ppagy scan` for all three clients. The scan ignores manually saved paths, respects environment overrides and reports the version from `package.json` when available, including manifests inside `resources/app.asar`. A `0 matches` error means the file was found but the patch signature was not recognized. Include the version and reported SHA-256 when reporting a compatibility problem.
+
+On Linux, the panel recognizes both `antigravity-app` and `antigravity`. Close any running Desktop instance before using `ppagy app` to launch it with the saved proxy profile. This command works independently of patch detection.
 
 ```sh
 ppagy show  # print profiles with credentials masked

@@ -7,11 +7,11 @@ use std::{
     path::{Path, PathBuf},
 };
 
-fn command(kind: Kind) -> &'static str {
+fn command_names(kind: Kind) -> &'static [&'static str] {
     match kind {
-        Kind::Cli => "agy",
-        Kind::App => "antigravity",
-        Kind::Ide => "antigravity-ide",
+        Kind::Cli => &["agy"],
+        Kind::App => &["antigravity-app", "antigravity"],
+        Kind::Ide => &["antigravity-ide"],
     }
 }
 
@@ -40,21 +40,27 @@ fn beside_launcher(path: &Path, kind: Kind) -> Option<PathBuf> {
     })
 }
 
+fn in_bin(dir: PathBuf, kind: Kind) -> impl Iterator<Item = PathBuf> {
+    command_names(kind)
+        .iter()
+        .map(move |name| dir.join(name))
+        .filter(|path| executable(path))
+}
+
 fn commands(kind: Kind) -> impl Iterator<Item = PathBuf> {
     env::var_os("PATH")
         .into_iter()
         .flat_map(|paths| env::split_paths(&paths).collect::<Vec<_>>())
         .filter(|dir| dir.is_absolute())
-        .map(move |dir| dir.join(command(kind)))
-        .filter(|path| executable(path))
+        .flat_map(move |dir| in_bin(dir, kind))
 }
 
 pub(crate) fn target(home: &Path, kind: Kind, preferred: Option<&Path>) -> Option<PathBuf> {
-    let local_bin = home.join(".local/bin").join(command(kind));
+    let mut local_bin = in_bin(home.join(".local/bin"), kind);
     let names: &[&str] = match kind {
         Kind::App => &["Antigravity", "antigravity"],
         Kind::Ide => &["Antigravity IDE", "antigravity-ide", "Antigravity-IDE"],
-        Kind::Cli => return executable(&local_bin).then_some(local_bin),
+        Kind::Cli => return local_bin.next(),
     };
     if let Some(target) = preferred.and_then(|path| beside_launcher(path, kind)) {
         return Some(target);
@@ -78,8 +84,8 @@ pub(crate) fn target(home: &Path, kind: Kind, preferred: Option<&Path>) -> Optio
     if let Some(target) = in_dir(&home.join(".local/share/antigravity-patched")) {
         return Some(target);
     }
-    if executable(&local_bin) {
-        if let Some(target) = beside_launcher(&local_bin, kind) {
+    for bin in local_bin {
+        if let Some(target) = beside_launcher(&bin, kind) {
             return Some(target);
         }
     }
@@ -115,7 +121,13 @@ pub(crate) fn target(home: &Path, kind: Kind, preferred: Option<&Path>) -> Optio
 
 pub(crate) fn launcher(root: &Path, kind: Kind) -> Option<PathBuf> {
     let names: &[&str] = match kind {
-        Kind::App => &["antigravity", "Antigravity", "bin/antigravity"],
+        Kind::App => &[
+            "antigravity-app",
+            "antigravity",
+            "Antigravity",
+            "bin/antigravity-app",
+            "bin/antigravity",
+        ],
         Kind::Ide => &["bin/antigravity-ide", "antigravity-ide", "Antigravity IDE"],
         Kind::Cli => return None,
     };
@@ -129,13 +141,14 @@ pub(crate) fn launcher(root: &Path, kind: Kind) -> Option<PathBuf> {
 
     // Follow symlinked commands even when the real binary has a versioned name.
     let target = target_in(root, kind)?.canonicalize().ok()?;
-    let local = dirs::home_dir().map(|home| home.join(".local/bin").join(command(kind)));
-    for path in local.into_iter().chain(commands(kind)) {
-        if executable(&path)
-            && beside_launcher(&path, kind)
-                .and_then(|p| p.canonicalize().ok())
-                .as_ref()
-                == Some(&target)
+    let local = dirs::home_dir()
+        .into_iter()
+        .flat_map(|home| in_bin(home.join(".local/bin"), kind));
+    for path in local.chain(commands(kind)) {
+        if beside_launcher(&path, kind)
+            .and_then(|p| p.canonicalize().ok())
+            .as_ref()
+            == Some(&target)
         {
             return Some(path);
         }
@@ -150,6 +163,5 @@ pub(crate) fn launcher(root: &Path, kind: Kind) -> Option<PathBuf> {
         }
         _ => return None,
     };
-    let path = prefix.join("bin").join(command(kind));
-    (executable(&path) && beside_launcher(&path, kind).is_none()).then_some(path)
+    in_bin(prefix.join("bin"), kind).find(|path| beside_launcher(path, kind).is_none())
 }

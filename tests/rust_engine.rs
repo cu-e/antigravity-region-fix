@@ -902,6 +902,48 @@ mod linux_discovery {
     }
 
     #[test]
+    fn current_desktop_uses_native_binary_and_packed_manifest() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let root = home.join(".local/opt/Antigravity");
+        let binary = root.join("antigravity-app");
+        executable(&binary);
+        executable(&home.join(".local/bin/antigravity"));
+        file(
+            &root.join("resources/bin/language_server"),
+            &elf(&[0x90; 64], 0x3e),
+        );
+        let manifest = br#"{"version":"2.43.1"}"#;
+        let index =
+            serde_json::json!({"files":{"package.json":{"offset":"3","size":manifest.len()}}})
+                .to_string();
+        let len = index.len() as u32;
+        let padded = len.next_multiple_of(4);
+        let mut bytes: Vec<_> = [4, padded + 8, padded + 4, len]
+            .into_iter()
+            .flat_map(u32::to_le_bytes)
+            .collect();
+        bytes.extend_from_slice(index.as_bytes());
+        bytes.resize(16 + padded as usize, 0);
+        bytes.extend_from_slice(b"abc");
+        bytes.extend_from_slice(manifest);
+        bytes.extend_from_slice(b"trailing file");
+        file(&root.join("resources/app.asar"), &bytes);
+        let scan = panel(home).args(["scan", "app"]).output().unwrap();
+        let report = String::from_utf8(scan.stdout).unwrap();
+        assert!(report.contains(binary.to_str().unwrap()), "{report}");
+        assert!(report.contains("2.43.1"), "{report}");
+        assert!(String::from_utf8_lossy(&scan.stderr).contains("0 matches"));
+        file(
+            &home.join("state/panel.json"),
+            br#"{"app":{"enabled":true,"proxy":"http://127.0.0.1:8080"}}"#,
+        );
+        let launch = panel(home).arg("app").output().unwrap();
+        assert!(launch.status.success());
+        assert_eq!(launch.stdout, b"--proxy-server=http://127.0.0.1:8080");
+    }
+
+    #[test]
     fn unknown_signature_reports_path_without_changing_files_or_settings() {
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path();

@@ -1,3 +1,6 @@
+#[path = "ppagy/version.rs"]
+mod version;
+
 use antigravity_region_fix::{
     engine::{self, Kind, State},
     runtime,
@@ -43,17 +46,8 @@ fn scan(kind: Kind) -> Result<()> {
     if kind != Kind::Cli {
         println!("Файл патча  {}", clean(&path.to_string_lossy()));
         let root = runtime::process_root(&path, kind);
-        for name in ["package.json", "resources/app/package.json"] {
-            let Ok(bytes) = fs::read(root.join(name)) else {
-                continue;
-            };
-            let Ok(json) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
-                continue;
-            };
-            if let Some(version) = json.get("version").and_then(|v| v.as_str()) {
-                println!("Версия      {}", clean(version));
-                break;
-            }
+        if let Some(version) = version::read(&root) {
+            println!("Версия      {}", clean(&version));
         }
     }
     let bytes = fs::read(&path)?;
