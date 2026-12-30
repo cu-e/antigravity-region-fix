@@ -85,6 +85,8 @@ In `ppagy`, select **Desktop** or **IDE**, edit **URL**, paste the address and p
 
 When a Desktop or IDE profile contains credentials, `ppagy` starts a SOCKS5 listener on a random port on `127.0.0.1`. It authenticates to SOCKS5 / SOCKS5h upstreams with username and password, or uses Basic authentication with CONNECT for HTTP / HTTPS proxies. Electron receives only the local address. This relay supports TCP and never retries a refused connection directly.
 
+If an authenticated SOCKS5 proxy returns a general CONNECT failure (`0x01`), the relay retries through the same proxy up to twice, waiting 200 ms and then 600 ms. All attempts share the 20-second handshake timeout. Authentication errors and other reply codes stop immediately. Application data flows only after a successful connection.
+
 To diagnose an authenticated proxy, fully close the app and run `PPAGY_PROXY_DEBUG=1 ppagy app` or `PPAGY_PROXY_DEBUG=1 ppagy ide` in zsh or bash. The relay reports each destination host, port and CONNECT result without printing proxy credentials. By default it reports only the first error and omits the destination. With a proxy enabled, Desktop and IDE receive `localhost,127.0.0.1,::1` in `NO_PROXY` and `no_proxy` for local communication.
 
 Keep `ppagy` running until the app exits. The relay stops when the launched process exits. For custom paths select the application executable. A script that immediately detaches will stop the relay too early. Other programs on the same machine can also use the local port without a password while the app runs.

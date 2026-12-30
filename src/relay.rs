@@ -133,7 +133,30 @@ impl Upstream {
         })
     }
 
-    async fn tunnel(&self, dest: &Destination) -> Result<Box<dyn Tunnel>> {
+    // Retry only before reporting CONNECT success to the client. A fresh
+    // connection to the same proxy cannot replay any application bytes.
+    async fn tunnel(&self, dest: &Destination, debug: bool) -> Result<Box<dyn Tunnel>> {
+        const BACKOFF_MS: [u64; 2] = [200, 600];
+        for (i, delay) in BACKOFF_MS.into_iter().enumerate() {
+            match self.connect_once(dest).await {
+                Err(err) if matches!(err.downcast_ref::<SocksFailure>(), Some(SocksFailure(1))) => {
+                    if debug {
+                        eprintln!(
+                            "ppagy: proxy {} — {err}, повтор {}/{} через {delay} мс",
+                            dest.authority,
+                            i + 1,
+                            BACKOFF_MS.len()
+                        );
+                    }
+                    tokio::time::sleep(Duration::from_millis(delay)).await;
+                }
+                result => return result,
+            }
+        }
+        self.connect_once(dest).await
+    }
+
+    async fn connect_once(&self, dest: &Destination) -> Result<Box<dyn Tunnel>> {
         let mut tcp = TcpStream::connect((self.host.as_str(), self.port)).await?;
         tcp.set_nodelay(true)?;
         match &self.protocol {
@@ -271,7 +294,7 @@ async fn serve(
         client.write_all(&[5, 1, 0, 1, 0, 0, 0, 0, 0, 0]).await?;
         return Ok(());
     };
-    let mut remote = match timeout(HANDSHAKE, upstream.tunnel(&dest)).await {
+    let mut remote = match timeout(HANDSHAKE, upstream.tunnel(&dest, debug)).await {
         Ok(Ok(stream)) => stream,
         failure => {
             let err = match failure {
@@ -449,6 +472,52 @@ mod tests {
         assert_eq!(remote.read(&mut [0]).unwrap(), 0);
     }
 
+    fn accept_socks_connect(proxy: &Listener) -> Stream {
+        let mut remote = wait_stream(proxy);
+        read(&mut remote, &[5, 1, 2]);
+        remote.write_all(&[5, 2]).unwrap();
+        read(&mut remote, b"\x01\x01u\x01p");
+        remote.write_all(&[1, 0]).unwrap();
+        read(&mut remote, &[5, 1, 0]);
+        read(&mut remote, DOMAIN);
+        remote
+    }
+
+    #[test]
+    fn transient_socks_failures_keep_one_client_and_forward_data_once() {
+        let proxy = Listener::bind("127.0.0.1:0").unwrap();
+        let relay = Relay::start(&format!("socks5://u:p@{}", proxy.local_addr().unwrap())).unwrap();
+        let mut app = request(&relay, DOMAIN);
+        app.write_all(b"early data").unwrap();
+        for _ in 0..2 {
+            let mut failed = accept_socks_connect(&proxy);
+            failed.write_all(&[5, 1, 0]).unwrap();
+            assert_eq!(failed.read(&mut [0]).unwrap(), 0);
+        }
+        let mut remote = accept_socks_connect(&proxy);
+        let ok = [5, 0, 0, 1, 0, 0, 0, 0, 0, 0];
+        remote.write_all(&ok).unwrap();
+        read(&mut app, &ok);
+        app.write_all(b" later").unwrap();
+        read(&mut remote, b"early data later");
+        remote.write_all(b"pong").unwrap();
+        read(&mut app, b"pong");
+    }
+
+    #[test]
+    fn persistent_socks_failure_returns_after_three_attempts() {
+        let proxy = Listener::bind("127.0.0.1:0").unwrap();
+        let relay =
+            Relay::start(&format!("socks5h://u:p@{}", proxy.local_addr().unwrap())).unwrap();
+        let mut app = request(&relay, DOMAIN);
+        let failure = [5, 1, 0, 1, 0, 0, 0, 0, 0, 0];
+        for _ in 0..3 {
+            accept_socks_connect(&proxy).write_all(&failure).unwrap();
+        }
+        read(&mut app, &failure);
+        assert_eq!(app.read(&mut [0]).unwrap(), 0);
+    }
+
     #[test]
     fn socks_connect_preserves_valid_errors_after_login() {
         let proxy = Listener::bind("127.0.0.1:0").unwrap();
@@ -462,13 +531,7 @@ mod tests {
             (5, 0, 1, 1),
         ] {
             let mut app = request(&relay, DOMAIN);
-            let mut remote = wait_stream(&proxy);
-            read(&mut remote, &[5, 1, 2]);
-            remote.write_all(&[5, 2]).unwrap();
-            read(&mut remote, b"\x01\x01u\x01p");
-            remote.write_all(&[1, 0]).unwrap();
-            read(&mut remote, &[5, 1, 0]);
-            read(&mut remote, DOMAIN);
+            let mut remote = accept_socks_connect(&proxy);
             remote
                 .write_all(&[ver, rep, rsv, 1, 0, 0, 0, 0, 0, 0])
                 .unwrap();

@@ -2,6 +2,11 @@
 
 Date: September 13, 2026. Version: 0.2.0.
 
+## SOCKS5 retries — December 31, 2026
+
+- All 42 tests passed on Linux x64. Clippy, release builds and cross-target checks for Windows x64 MSVC and macOS ARM64 passed.
+- A local SOCKS5 fixture returned two general failures and then success to the release launcher. The client received one success. Codes 2 and 4 stopped immediately. Tests also covered early application bytes, authentication rejection and a persistent failure capped at three attempts. No external traffic or account login was involved.
+
 ## Proxy diagnostics — December 31, 2026
 
 - All 40 tests passed on Linux x64. SOCKS5 tests cover upstream reply codes, invalid headers, login rejection and working tunnels.
