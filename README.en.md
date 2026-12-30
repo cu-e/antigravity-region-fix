@@ -41,7 +41,7 @@ sh install.sh --bin-dir /path/to/bin
 
 ### Build from Source
 
-Requires Rust 1.88+:
+Requires Rust 1.88+. Linux builds also need `pkg-config` and OpenSSL development files (`pkgconf openssl` on Arch, `pkg-config libssl-dev` on Debian/Ubuntu).
 
 ```sh
 cargo build --release --locked --bins
@@ -71,7 +71,15 @@ ppagy app   # Desktop
 ppagy ide   # IDE
 ```
 
-Quit running instances before relaunching. For Linux menu entries, use the absolute path to `ppagy` followed by `app` or `ide` in the shortcut's `Exec` line and preserve the original file arguments. Launching the original executable directly skips the profile. The launcher passes proxy environment variables to child processes and `--proxy-server` to Electron. Use a URL without credentials for Desktop and IDE. Disabled profiles inherit the existing environment.
+Quit running instances before relaunching. For Linux menu entries, use the absolute path to `ppagy` followed by `app` or `ide` in the shortcut's `Exec` line and preserve the original file arguments. Launching the original executable directly skips the profile. The launcher passes proxy environment variables to child processes and `--proxy-server` to Electron. Disabled profiles inherit the existing environment.
+
+### Proxies with credentials
+
+In `ppagy`, select **Desktop** or **IDE**, edit **URL**, paste the address and press **Enter**. Examples include `socks5://user:password@proxy.example:1080` and `https://user:password@proxy.example:8443`. Encode reserved characters in credentials, including `@` as `%40`, `/` as `%2F`, `#` as `%23` and `%` as `%25`. Press **C** on the URL row to copy the CLI setting.
+
+When a Desktop or IDE profile contains credentials, `ppagy` starts a SOCKS5 listener on a random port on `127.0.0.1`. It authenticates to SOCKS5 / SOCKS5h upstreams with username and password, or uses Basic authentication with CONNECT for HTTP / HTTPS proxies. Electron receives only the local address. This relay supports TCP and never retries a refused connection directly.
+
+Keep `ppagy` running until the app exits. The relay stops when the launched process exits. For custom paths select the application executable. A script that immediately detaches will stop the relay too early. Other programs on the same machine can also use the local port without a password while the app runs.
 
 Saved URLs are plaintext in `panel.json` in the state directory (typically `~/.local/state/antigravity-region-fix` on Linux, file mode `0600`). Uninstall keeps this file. For a one-time CLI override, use `--proxy` to avoid writing the URL to the file.
 

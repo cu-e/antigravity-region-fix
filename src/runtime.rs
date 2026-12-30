@@ -1,4 +1,5 @@
 use crate::engine::{self, Kind, State};
+use crate::relay::Relay;
 use crate::settings::{validate_proxy, Settings};
 use anyhow::{bail, ensure, Context, Result};
 use fs2::FileExt;
@@ -384,13 +385,35 @@ pub fn launch_desktop(kind: Kind, args: Vec<OsString>) -> Result<()> {
     ensure!(kind != Kind::Cli, "Expected app or ide");
     let settings = Settings::load()?;
     let path = settings.launcher(kind)?;
+    let proxy = settings.profile(kind).active_proxy();
+    let relay = proxy
+        .filter(|url| url.contains('@'))
+        .map(Relay::start)
+        .transpose()?;
+    // The Linux IDE's bin script starts Electron detached and exits immediately.
+    // With a relay, supervise the adjacent Electron binary for its full lifetime.
+    #[cfg(target_os = "linux")]
+    let path = if relay.is_some() && kind == Kind::Ide && path.ends_with("bin/antigravity-ide") {
+        let root = path
+            .parent()
+            .and_then(Path::parent)
+            .context("Invalid IDE path")?;
+        let binary = root.join("antigravity-ide");
+        if binary.is_file() && root.join("resources/app/out/cli.js").is_file() {
+            binary
+        } else {
+            path
+        }
+    } else {
+        path
+    };
     ensure!(
         env::var_os("PPAGY_DESKTOP_LAUNCHER").as_deref() != Some(path.as_os_str()),
         "Recursive ppagy launch. Select the application executable instead of its wrapper"
     );
     let mut command = Command::new(&path);
     command.env("PPAGY_DESKTOP_LAUNCHER", &path);
-    if let Some(url) = settings.profile(kind).active_proxy() {
+    if let Some(url) = relay.as_ref().map(|r| r.url.as_str()).or(proxy) {
         proxy_env(&mut command, url);
         let server = url
             .trim_end_matches('/')
@@ -398,6 +421,11 @@ pub fn launch_desktop(kind: Kind, args: Vec<OsString>) -> Result<()> {
         command.arg(format!("--proxy-server={server}"));
     }
     command.args(args);
+    if let Some(relay) = relay {
+        let status = command.status();
+        relay.stop();
+        std::process::exit(status?.code().unwrap_or(1));
+    }
     run(command)
 }
 

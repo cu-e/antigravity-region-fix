@@ -176,7 +176,9 @@ pub fn validate_proxy(url: &str, kind: Kind) -> Result<()> {
     ensure!(!address.contains(['/', '?', '#', '\\']), INVALID);
     let server = if let Some((auth, server)) = address.rsplit_once('@') {
         ensure!(!auth.is_empty() && !auth.contains('@'), INVALID);
-        ensure!(kind == Kind::Cli, "Для Electron нужен URL без пароля");
+        if kind != Kind::Cli {
+            crate::relay::credentials(auth)?;
+        }
         server
     } else {
         address
@@ -244,10 +246,18 @@ mod tests {
         validate_proxy(auth, Kind::Cli).unwrap();
         assert_eq!(masked(auth), "socks5://••••@host:1080");
         for kind in [Kind::App, Kind::Ide] {
-            assert!(!validate_proxy(auth, kind)
-                .unwrap_err()
-                .to_string()
-                .contains("secret"));
+            validate_proxy(auth, kind).unwrap();
+            for invalid in [
+                "http://secret@host",
+                "socks5://:secret@host:1080",
+                "https://u:secret%xx@host",
+                "socks5://secret:@host:80",
+            ] {
+                assert!(!validate_proxy(invalid, kind)
+                    .unwrap_err()
+                    .to_string()
+                    .contains("secret"));
+            }
         }
         for url in [
             "ftp://host",

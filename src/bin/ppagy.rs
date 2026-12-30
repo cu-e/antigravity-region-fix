@@ -612,12 +612,19 @@ impl Panel {
         let path = self.row() != Row::Url;
         let (hint, keys) = if let Some(ed) = &self.editor {
             let mut display = ed.text.clone();
-            if !path && ed.private {
+            if !path {
+                // A password can be typed before the '@' has been entered.
+                let start = display
+                    .windows(3)
+                    .position(|s| s == [':', '/', '/'])
+                    .map_or(0, |i| i + 3);
                 let end = display
                     .iter()
                     .rposition(|c| *c == '@')
                     .unwrap_or(display.len());
-                display[..end].fill('•');
+                if start < end && (ed.private || display[start..end].contains(&':')) {
+                    display[start..end].fill('•');
+                }
             }
             display.insert(ed.cursor, '▏');
             let visible: String = display
@@ -636,7 +643,7 @@ impl Panel {
             } else if kind == Kind::Cli {
                 "URL хранится на диске · HTTP(S) / SOCKS5".into()
             } else {
-                "HTTP(S) / SOCKS5 · без пароля".into()
+                "HTTP(S) / SOCKS5 · user:pass@host:port · URL на диске".into()
             };
             (hint, "Enter сохранить · Ctrl+U очистить · Esc")
         } else {

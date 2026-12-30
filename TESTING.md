@@ -2,6 +2,12 @@
 
 Date: September 13, 2026. Version: 0.2.0.
 
+## Authenticated Desktop and IDE proxies — December 31, 2026
+
+- All 33 tests passed on Linux x64. Formatting, Clippy and the release build passed. Cross-target checks passed for macOS ARM64 and Windows x64 MSVC.
+- Isolated headless Desktop and IDE instances reached a test SOCKS5 server with the expected credentials and requested Antigravity hosts. The server refused the destinations without forwarding requests. The upstream password was absent from the child arguments and environment. Both listeners stopped after the applications exited.
+- Local tests verified bidirectional traffic, percent-encoded credentials, rejected passwords, HTTP Basic CONNECT, IPv6, and preservation of early tunnel data. An HTTPS proxy fixture with a temporary trust anchor accepted the matching host and failed for a mismatched certificate. No external account or model requests were used for validation.
+
 ## Patch Panel — December 31, 2026
 
 - All 29 tests passed on Linux x64. Formatting, Clippy, release builds and cross-target checks for Windows x64 MSVC and macOS ARM64 passed. Cargo still reports the platform-specific `plist` warning on Linux.

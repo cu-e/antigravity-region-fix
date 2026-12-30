@@ -761,6 +761,25 @@ fn main() {
     let ide = probe(panel, &["ide", "--new-window"]);
     assert!(ide.starts_with(&encoded_args(&["--new-window"])));
     assert!(ide.contains("proxy:HTTPS_PROXY=inherited\n"));
+    let mut authenticated = settings;
+    for kind in ["app", "ide"] {
+        authenticated[kind]["proxy"] = proxy.into();
+        authenticated[kind]["enabled"] = true.into();
+        fs::write(&config_file, authenticated.to_string()).unwrap();
+        let launch = probe(panel, &[kind, "--new-window"]);
+        let local = launch
+            .lines()
+            .find_map(|line| line.strip_prefix("proxy:HTTPS_PROXY="))
+            .unwrap();
+        let endpoint = local.strip_prefix("socks5://127.0.0.1:").unwrap();
+        assert!(endpoint.parse::<u16>().is_ok_and(|port| port > 0));
+        assert!(launch.starts_with(&encoded_args(&[
+            &format!("--proxy-server={local}"),
+            "--new-window"
+        ])));
+        assert!(launch.contains(&format!("proxy:ALL_PROXY={local}\n")));
+        assert!(!launch.contains("password"));
+    }
     let show = Command::new(panel)
         .arg("show")
         .env("PAGY_STATE_DIR", dir.path().join("state"))
