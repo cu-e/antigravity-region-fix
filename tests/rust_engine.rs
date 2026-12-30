@@ -757,6 +757,8 @@ fn main() {
         "file with spaces"
     ])));
     assert!(app.contains("proxy:HTTPS_PROXY=socks5h://localhost:6789\n"));
+    assert!(app.contains("proxy:NO_PROXY=localhost,127.0.0.1,::1\n"));
+    assert!(app.contains("proxy:no_proxy=localhost,127.0.0.1,::1\n"));
     assert!(!app.contains("password"));
     let ide = probe(panel, &["ide", "--new-window"]);
     assert!(ide.starts_with(&encoded_args(&["--new-window"])));
@@ -778,6 +780,7 @@ fn main() {
             "--new-window"
         ])));
         assert!(launch.contains(&format!("proxy:ALL_PROXY={local}\n")));
+        assert!(launch.contains("proxy:NO_PROXY=localhost,127.0.0.1,::1\n"));
         assert!(!launch.contains("password"));
     }
     let show = Command::new(panel)

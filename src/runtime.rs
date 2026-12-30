@@ -372,12 +372,12 @@ pub fn launch(args: Vec<OsString>) -> Result<()> {
     }
     command.args(options.forwarded);
     if let Some(url) = proxy {
-        proxy_env(&mut command, url);
+        proxy_env(&mut command, url, "");
     }
     run(command)
 }
 
-fn proxy_env(command: &mut Command, url: &str) {
+fn proxy_env(command: &mut Command, url: &str, no_proxy: &str) {
     for key in [
         "HTTPS_PROXY",
         "HTTP_PROXY",
@@ -388,7 +388,7 @@ fn proxy_env(command: &mut Command, url: &str) {
     ] {
         command.env(key, url);
     }
-    command.env("NO_PROXY", "").env("no_proxy", "");
+    command.env("NO_PROXY", no_proxy).env("no_proxy", no_proxy);
 }
 
 pub fn launch_desktop(kind: Kind, args: Vec<OsString>) -> Result<()> {
@@ -424,7 +424,8 @@ pub fn launch_desktop(kind: Kind, args: Vec<OsString>) -> Result<()> {
     let mut command = Command::new(&path);
     command.env("PPAGY_DESKTOP_LAUNCHER", &path);
     if let Some(url) = relay.as_ref().map(|r| r.url.as_str()).or(proxy) {
-        proxy_env(&mut command, url);
+        // The desktop bridge and language server talk over loopback.
+        proxy_env(&mut command, url, "localhost,127.0.0.1,::1");
         let server = url
             .trim_end_matches('/')
             .replacen("socks5h://", "socks5://", 1);

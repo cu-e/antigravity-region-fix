@@ -5,6 +5,7 @@ use anyhow::{bail, ensure, Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use percent_encoding::percent_decode_str;
 use std::{
+    fmt,
     net::{Ipv4Addr, Ipv6Addr},
     sync::{Arc, Once},
     time::Duration,
@@ -66,6 +67,29 @@ struct Upstream {
     protocol: Protocol,
 }
 
+// RFC 1928, section 6. Keep the upstream reply code for the local client.
+#[derive(Debug)]
+struct SocksFailure(u8);
+
+impl fmt::Display for SocksFailure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let reason = match self.0 {
+            1 => "общая ошибка прокси",
+            2 => "запрещено правилами прокси",
+            3 => "сеть недоступна",
+            4 => "узел недоступен",
+            5 => "соединение отклонено",
+            6 => "истёк TTL",
+            7 => "команда не поддерживается",
+            8 => "тип адреса не поддерживается",
+            _ => "неизвестный ответ прокси",
+        };
+        write!(f, "SOCKS5 CONNECT 0x{:02X} — {reason}", self.0)
+    }
+}
+
+impl std::error::Error for SocksFailure {}
+
 impl Upstream {
     // The URL has already passed settings::validate_proxy.
     fn parse(url: &str) -> Result<Self> {
@@ -126,7 +150,13 @@ impl Upstream {
                 tcp.write_all(&dest.wire).await?;
                 let mut status = [0; 3];
                 tcp.read_exact(&mut status).await?;
-                ensure!(status == [5, 0, 0], "SOCKS5 tunnel refused");
+                ensure!(
+                    status[0] == 5 && status[2] == 0,
+                    "Invalid SOCKS5 CONNECT reply"
+                );
+                if status[1] != 0 {
+                    return Err(SocksFailure(status[1]).into());
+                }
                 read_address(&mut tcp).await?; // BND.ADDR + BND.PORT
                 Ok(Box::new(tcp))
             }
@@ -230,7 +260,12 @@ async fn client_request(client: &mut TcpStream) -> Result<Destination> {
     })
 }
 
-async fn serve(mut client: TcpStream, upstream: &Upstream, warning: &Once) -> Result<()> {
+async fn serve(
+    mut client: TcpStream,
+    upstream: &Upstream,
+    warning: &Once,
+    debug: bool,
+) -> Result<()> {
     client.set_nodelay(true)?;
     let Ok(Ok(dest)) = timeout(HANDSHAKE, client_request(&mut client)).await else {
         client.write_all(&[5, 1, 0, 1, 0, 0, 0, 0, 0, 0]).await?;
@@ -239,17 +274,28 @@ async fn serve(mut client: TcpStream, upstream: &Upstream, warning: &Once) -> Re
     let mut remote = match timeout(HANDSHAKE, upstream.tunnel(&dest)).await {
         Ok(Ok(stream)) => stream,
         failure => {
-            warning.call_once(|| {
-                let reason = match failure {
-                    Ok(Err(err)) => err.to_string(),
-                    _ => "timeout".to_owned(),
-                };
-                eprintln!("ppagy: proxy connection failed ({reason}). Check proxy settings.");
-            });
-            client.write_all(&[5, 5, 0, 1, 0, 0, 0, 0, 0, 0]).await?;
+            let err = match failure {
+                Ok(Err(err)) => err,
+                _ => anyhow::anyhow!("timeout"),
+            };
+            if debug {
+                eprintln!("ppagy: proxy {} — {err}", dest.authority);
+            } else {
+                warning.call_once(|| {
+                    eprintln!("ppagy: proxy connection failed ({err}). Для диагностики запустите с PPAGY_PROXY_DEBUG=1");
+                });
+            }
+            let code = match err.downcast_ref::<SocksFailure>() {
+                Some(&SocksFailure(code @ 1..=8)) => code,
+                _ => 1,
+            };
+            client.write_all(&[5, code, 0, 1, 0, 0, 0, 0, 0, 0]).await?;
             return Ok(());
         }
     };
+    if debug {
+        eprintln!("ppagy: proxy {} — CONNECT OK", dest.authority);
+    }
     client.write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0]).await?;
     copy_bidirectional(&mut client, &mut remote).await?;
     Ok(())
@@ -264,6 +310,7 @@ pub(crate) struct Relay {
 impl Relay {
     pub fn start(url: &str) -> Result<Self> {
         let upstream = Arc::new(Upstream::parse(url)?);
+        let debug = std::env::var("PPAGY_PROXY_DEBUG").as_deref() == Ok("1");
         let runtime = Builder::new_multi_thread()
             .worker_threads(1)
             .enable_all()
@@ -285,7 +332,7 @@ impl Relay {
                 let warning = warning.clone();
                 tokio::spawn(async move {
                     let _permit = permit;
-                    let _ = serve(client, &upstream, &warning).await;
+                    let _ = serve(client, &upstream, &warning, debug).await;
                 });
             }
         });
@@ -398,8 +445,35 @@ mod tests {
         remote.write_all(&[5, 2]).unwrap();
         read(&mut remote, b"\x01\x01u\x01p");
         remote.write_all(&[1, 1]).unwrap();
-        read(&mut app, &[5, 5, 0, 1, 0, 0, 0, 0, 0, 0]);
+        read(&mut app, &[5, 1, 0, 1, 0, 0, 0, 0, 0, 0]);
         assert_eq!(remote.read(&mut [0]).unwrap(), 0);
+    }
+
+    #[test]
+    fn socks_connect_preserves_valid_errors_after_login() {
+        let proxy = Listener::bind("127.0.0.1:0").unwrap();
+        let relay = Relay::start(&format!("socks5://u:p@{}", proxy.local_addr().unwrap())).unwrap();
+        for (ver, rep, rsv, expected) in [
+            (5, 2, 0, 2),
+            (5, 4, 0, 4),
+            (5, 8, 0, 8),
+            (5, 0xff, 0, 1),
+            (4, 0, 0, 1),
+            (5, 0, 1, 1),
+        ] {
+            let mut app = request(&relay, DOMAIN);
+            let mut remote = wait_stream(&proxy);
+            read(&mut remote, &[5, 1, 2]);
+            remote.write_all(&[5, 2]).unwrap();
+            read(&mut remote, b"\x01\x01u\x01p");
+            remote.write_all(&[1, 0]).unwrap();
+            read(&mut remote, &[5, 1, 0]);
+            read(&mut remote, DOMAIN);
+            remote
+                .write_all(&[ver, rep, rsv, 1, 0, 0, 0, 0, 0, 0])
+                .unwrap();
+            read(&mut app, &[5, expected, 0, 1, 0, 0, 0, 0, 0, 0]);
+        }
     }
 
     #[test]

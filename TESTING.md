@@ -2,6 +2,11 @@
 
 Date: September 13, 2026. Version: 0.2.0.
 
+## Proxy diagnostics — December 31, 2026
+
+- All 40 tests passed on Linux x64. SOCKS5 tests cover upstream reply codes, invalid headers, login rejection and working tunnels.
+- A release launcher probe used a local authenticated SOCKS5 fixture. In a single run, the client received codes 2, 4 and 0. Debug mode reported the two rejected destinations and one successful tunnel. The default mode printed the first error without the destination. Neither mode printed the test credentials. The child saw the loopback exceptions in both proxy bypass variables.
+
 ## Desktop 2.43.1 diagnostics — December 31, 2026
 
 - Verified the Linux x64 package from [Google](https://storage.googleapis.com/antigravity-public/antigravity-hub/2.43.1-4643048328658944/linux-x64/Antigravity.deb). The scan detected `antigravity-app` and read 2.43.1 from the packed manifest. The unmodified server had SHA-256 `82c8f6c368d77976f3d619f28be0eb42c2a371aa90f18a83d5ad031f3a1b400e`. Patch inspection still reports zero matches for this build.
