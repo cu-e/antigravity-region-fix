@@ -2,6 +2,20 @@
 
 Date: September 13, 2026. Version: 0.2.0.
 
+## CLI compatibility update — December 31, 2026
+
+- The previous matcher found zero matches on Linux x64 CLI 1.6.0 and 1.6.6. In `handleAuthResult.func1`, the first stack result from `IneligibilityFromResult` now goes to `[rsp+0xa0]`. Both the original and patched signatures accept this slot and the earlier `[rsp+0xa8]` slot. All other instruction checks remain unchanged.
+- All 26 tests passed, including rejection of unknown stack slots and duplicate or mixed signatures. Formatting, Clippy and the release build passed. Cargo still warns about the macOS dependency `plist` on Linux.
+- On copies of the three binaries below, `pagy --version` applied the patch and `pagy --help` matched the original CLI output. Only the expected four bytes changed. Reapplying the patch left the file intact and restoring it reproduced the original byte for byte.
+
+| Linux x64 CLI | File offset | Original SHA-256 |
+| --- | --- | --- |
+| 1.5.31 | `0xd2ad4b4` | `e7d3e36a732ab4feca4021f6443ed154999314ae6674a250c7fee2c8acb05aec` |
+| 1.6.0 | `0xdb13ab4` | `46f8a7a8ecf450c1beab8af0efc0de1093f910f87eb057f650952a74ded674df` |
+| 1.6.6 | `0xe187354` | `3684c5b1a287ba1e859959dfc8b3e5a395464a5f9e90e18ebcae9c130d75a770` |
+
+The installed wrapper launched the 1.6.6 copy with `--no-server` and reached the sign-in menu. On the installed 1.6.0 CLI, `pagy models` also requested sign-in. Authenticated access and model generation remain unverified.
+
 ## CLI compatibility update — December 15, 2026
 
 - Linux x64 CLI 1.5.30 reads the return values of `IneligibilityFromResult` from the stack. The new signature uses the call and those stack accesses to distinguish `handleAuthResult.func1` from `checkConsumerPlanEligibility`, which shares the same initial checks.

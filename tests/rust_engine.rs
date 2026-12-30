@@ -24,6 +24,10 @@ fn cli_x64_1530() -> Vec<u8> {
     // Linux x64 CLI 1.5.30, ServerBackend.handleAuthResult.func1.
     hex("48 85 c0 0f 85 7e 03 00 00 48 85 c9 0f 84 d0 01 00 00 80 79 08 00 0f 85 c6 01 00 00 48 89 c8 e8 fa 3d fa ff 48 8b 0c 24 48 89 8c 24 a8 00 00 00 48 8b 4c 24 08 48 89 4c 24 60")
 }
+fn cli_x64_160() -> Vec<u8> {
+    // Linux x64 CLI 1.6.0, ServerBackend.handleAuthResult.func1.
+    hex("48 85 c0 0f 85 72 03 00 00 48 85 c9 0f 84 d0 01 00 00 80 79 08 00 0f 85 c6 01 00 00 48 89 c8 e8 da 49 f9 ff 48 8b 0c 24 48 89 8c 24 a0 00 00 00 48 8b 4c 24 08 48 89 4c 24 60")
+}
 fn cli_arm() -> Vec<u8> {
     hex("e1 18 00 b5 c0 0d 00 b4 01 20 40 39 81 0d 00 37 be 94 ff 97 e0 4b 00 f9 e1 33 00 f9 e2 43 00 f9")
 }
@@ -94,6 +98,7 @@ fn all_supported_formats_and_architectures() {
         (cli_x64_134(), 0x3e, 0x01000007),
         (cli_x64_140(), 0x3e, 0x01000007),
         (cli_x64_1530(), 0x3e, 0x01000007),
+        (cli_x64_160(), 0x3e, 0x01000007),
         (cli_arm(), 0xb7, 0x0100000c),
     ] {
         for data in [
@@ -135,7 +140,13 @@ fn universal_mixed_state_is_rejected() {
 }
 #[test]
 fn duplicate_and_mixed_signatures_are_rejected() {
-    let variants = [cli_x64(), cli_x64_134(), cli_x64_140(), cli_x64_1530()];
+    let variants = [
+        cli_x64(),
+        cli_x64_134(),
+        cli_x64_140(),
+        cli_x64_1530(),
+        cli_x64_160(),
+    ];
     for first in &variants {
         for second in &variants {
             for patched in [false, true] {
@@ -241,6 +252,28 @@ fn cli_1530_distinguishes_auth_result_from_consumer_plan() {
         let mut unknown = cli_x64_1530();
         unknown[index] ^= 1;
         assert!(engine::inspect(&elf(&unknown, 0x3e), Kind::Cli).is_err());
+    }
+}
+
+#[test]
+fn cli_16_accepts_only_known_stack_slots_before_and_after_patching() {
+    let mut cli_166 = cli_x64_160();
+    // Only the relative call displacement changed in this sequence in 1.6.6.
+    cli_166[32..36].copy_from_slice(&hex("1a e2 f8 ff"));
+    for code in [cli_x64_160(), cli_166] {
+        let original = elf(&code, 0x3e);
+        let mut expected = original.clone();
+        expected[530..534].copy_from_slice(&hex("48 85 c9 90"));
+        assert_eq!(
+            engine::patched_bytes(&original, Kind::Cli).unwrap(),
+            expected
+        );
+        for mut data in [original, expected] {
+            for slot in [0x98, 0xa1, 0xb0] {
+                data[512 + 44] = slot;
+                assert!(engine::inspect(&data, Kind::Cli).is_err());
+            }
+        }
     }
 }
 
