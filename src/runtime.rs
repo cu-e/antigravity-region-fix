@@ -391,7 +391,7 @@ fn proxy_env(command: &mut Command, url: &str, no_proxy: &str) {
     command.env("NO_PROXY", no_proxy).env("no_proxy", no_proxy);
 }
 
-pub fn launch_desktop(kind: Kind, args: Vec<OsString>) -> Result<()> {
+pub fn launch_desktop(kind: Kind, mut args: Vec<OsString>) -> Result<()> {
     ensure!(kind != Kind::Cli, "Expected app or ide");
     let settings = Settings::load()?;
     let path = settings.launcher(kind)?;
@@ -423,6 +423,21 @@ pub fn launch_desktop(kind: Kind, args: Vec<OsString>) -> Result<()> {
     );
     let mut command = Command::new(&path);
     command.env("PPAGY_DESKTOP_LAUNCHER", &path);
+    if kind == Kind::App {
+        let mut legacy = settings.app_legacy_login;
+        let mut literal = false;
+        args.retain(|arg| {
+            literal |= arg == "--";
+            if !literal && arg == "--legacy-login" {
+                legacy = true;
+                return false;
+            }
+            true
+        });
+        if legacy {
+            command.env("AGY_UNIFIED_LOGIN", "false");
+        }
+    }
     if let Some(url) = relay.as_ref().map(|r| r.url.as_str()).or(proxy) {
         // The desktop bridge and language server talk over loopback.
         proxy_env(&mut command, url, "localhost,127.0.0.1,::1");

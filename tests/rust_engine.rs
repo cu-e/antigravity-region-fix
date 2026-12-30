@@ -730,6 +730,7 @@ fn main() {
             .env("PAGY_STATE_DIR", dir.path().join("state"))
             .env("PAGY_TEST_MARKER", "test")
             .env("HTTPS_PROXY", "inherited")
+            .env("AGY_UNIFIED_LOGIN", "true")
             .output()
             .unwrap();
         assert_eq!(
@@ -760,15 +761,36 @@ fn main() {
     assert!(app.contains("proxy:NO_PROXY=localhost,127.0.0.1,::1\n"));
     assert!(app.contains("proxy:no_proxy=localhost,127.0.0.1,::1\n"));
     assert!(!app.contains("password"));
+    assert!(app.contains("unified:true\n")); // Existing CLI preference stays CLI-only.
+    let once = probe(panel, &["desktop", "--legacy-login", "file with spaces"]);
+    assert_eq!(once, app.replace("unified:true", "unified:false"));
+    let literal = probe(panel, &["app", "--", "--legacy-login"]);
+    assert!(literal.starts_with(&encoded_args(&[
+        "--proxy-server=socks5://localhost:6789",
+        "--",
+        "--legacy-login"
+    ])));
+    assert!(literal.contains("unified:true\n"));
+    assert_eq!(
+        fs::read_to_string(&config_file).unwrap(),
+        settings.to_string()
+    );
     let ide = probe(panel, &["ide", "--new-window"]);
     assert!(ide.starts_with(&encoded_args(&["--new-window"])));
     assert!(ide.contains("proxy:HTTPS_PROXY=inherited\n"));
     let mut authenticated = settings;
+    authenticated["app_legacy_login"] = true.into();
+    authenticated["legacy_login"] = false.into();
     for kind in ["app", "ide"] {
         authenticated[kind]["proxy"] = proxy.into();
         authenticated[kind]["enabled"] = true.into();
         fs::write(&config_file, authenticated.to_string()).unwrap();
         let launch = probe(panel, &[kind, "--new-window"]);
+        assert!(launch.contains(if kind == "app" {
+            "unified:false\n"
+        } else {
+            "unified:true\n"
+        }));
         let local = launch
             .lines()
             .find_map(|line| line.strip_prefix("proxy:HTTPS_PROXY="))
@@ -783,13 +805,17 @@ fn main() {
         assert!(launch.contains("proxy:NO_PROXY=localhost,127.0.0.1,::1\n"));
         assert!(!launch.contains("password"));
     }
+    assert!(probe(wrapper, &["models"]).contains("unified:true\n"));
     let show = Command::new(panel)
         .arg("show")
         .env("PAGY_STATE_DIR", dir.path().join("state"))
         .output()
         .unwrap();
     assert!(show.status.success());
-    assert!(!String::from_utf8(show.stdout).unwrap().contains("password"));
+    let profiles = String::from_utf8(show.stdout).unwrap();
+    assert!(!profiles.contains("password"));
+    assert!(profiles.contains("○ Legacy login · CLI"));
+    assert!(profiles.contains("● Legacy login · Desktop"));
     fs::write(config_file, r#"{"cli":{"enabled":"mypassword"}}"#).unwrap();
     let broken = Command::new(wrapper)
         .env("PAGY_STATE_DIR", dir.path().join("state"))

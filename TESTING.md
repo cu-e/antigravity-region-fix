@@ -2,6 +2,12 @@
 
 Date: September 13, 2026. Version: 0.2.0.
 
+## Desktop Legacy login — December 31, 2026
+
+- On Linux x64, four isolated launches of the original Desktop 2.43.1 verified the UI. A default launch and a launch after disabling the Desktop toggle showed **Use enterprise SSO**. Both `ppagy app --legacy-login` and the saved Desktop setting showed **Use Business Account**. The language server inherited the expected login flag and the local proxy address.
+- Selecting **Continue with Google** in both legacy runs displayed **Copy sign-in link**. A local browser stub recorded the destination host `accounts.google.com` without opening the URL. No external network, account authorization, plan selection or generation was tested.
+- A terminal test toggled the Desktop setting in a 17-line window, persisted it and verified that the CLI setting and proxy were preserved. All 43 tests, formatting, Clippy, release build and cross-target checks for Windows x64 MSVC and macOS ARM64 passed.
+
 ## SOCKS5 retries — December 31, 2026
 
 - All 42 tests passed on Linux x64. Clippy, release builds and cross-target checks for Windows x64 MSVC and macOS ARM64 passed.

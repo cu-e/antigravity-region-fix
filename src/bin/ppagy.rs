@@ -115,11 +115,12 @@ fn run() -> Result<()> {
                     }
                 }
             }
-            println!("{} Legacy login", dot(config.legacy_login));
+            println!("{} Legacy login · CLI", dot(config.legacy_login));
+            println!("{} Legacy login · Desktop", dot(config.app_legacy_login));
             Ok(())
         }
         Some("--help" | "-h") => {
-            println!("ppagy                 Patch Panel\nppagy show            Профили без паролей\nppagy scan [cli|app|ide|all]   Автопоиск и проверка файлов\nppagy cli|app|ide …   Запустить с сохранённым профилем");
+            println!("ppagy                 Patch Panel\nppagy show            Профили без паролей\nppagy scan [cli|app|ide|all]   Автопоиск и проверка файлов\nppagy cli|app|ide …   Запустить с сохранённым профилем\nppagy app --legacy-login       Старый экран входа Desktop на один запуск");
             Ok(())
         }
         Some(_) => bail!("ppagy [show|scan|cli|app|ide]"),
@@ -363,19 +364,18 @@ impl Panel {
     fn kind(&self) -> Kind {
         KINDS[self.tab]
     }
-    fn rows(&self) -> [Row; 6] {
-        [
-            Row::Proxy,
-            Row::Url,
-            Row::Exe,
-            if self.tab == 0 {
-                Row::Legacy
-            } else {
-                Row::File
-            },
-            Row::Inspect,
-            Row::Launch,
-        ]
+    fn rows(&self) -> &'static [Row] {
+        use Row::*;
+        match self.kind() {
+            Kind::Cli => &[Proxy, Url, Exe, Legacy, Inspect, Launch],
+            Kind::App => &[Proxy, Url, Exe, File, Legacy, Inspect, Launch],
+            Kind::Ide => &[Proxy, Url, Exe, File, Inspect, Launch],
+        }
+    }
+    fn switch_tab(&mut self, tab: usize) {
+        let row = self.row();
+        self.tab = tab;
+        self.selected = self.rows().iter().position(|&r| r == row).unwrap_or(0);
     }
     fn row(&self) -> Row {
         self.rows()[self.selected]
@@ -465,6 +465,10 @@ impl Panel {
                 self.selected = 1;
                 self.editor = Some(Editor::new(p.proxy.as_deref().unwrap_or("")));
             }
+            Row::Legacy if kind == Kind::App => {
+                self.change(|s| s.app_legacy_login = !s.app_legacy_login)?;
+                self.message = "✓ Сохранено · полностью перезапустите Desktop".into();
+            }
             Row::Legacy => self.change(|s| s.legacy_login = !s.legacy_login)?,
             Row::Exe | Row::File => {
                 let path = if self.row() == Row::Exe {
@@ -540,11 +544,13 @@ impl Panel {
             match k {
                 Key::Char('q' | 'Q' | 'й' | 'Й') | Key::Esc => return Ok(Action::Quit),
                 Key::Char('a' | 'A' | 'ф' | 'Ф') => self.detect_paths()?,
-                Key::Left | Key::BackTab => self.tab = (self.tab + 2) % 3,
-                Key::Right | Key::Tab => self.tab = (self.tab + 1) % 3,
-                Key::Char(c @ '1'..='3') => self.tab = (c as u8 - b'1') as usize,
-                Key::Up => self.selected = (self.selected + 5) % 6,
-                Key::Down => self.selected = (self.selected + 1) % 6,
+                Key::Left | Key::BackTab => self.switch_tab((self.tab + 2) % 3),
+                Key::Right | Key::Tab => self.switch_tab((self.tab + 1) % 3),
+                Key::Char(c @ '1'..='3') => self.switch_tab((c as u8 - b'1') as usize),
+                Key::Up => {
+                    self.selected = (self.selected + self.rows().len() - 1) % self.rows().len()
+                }
+                Key::Down => self.selected = (self.selected + 1) % self.rows().len(),
                 Key::Char('c' | 'C' | 'с' | 'С')
                     if self.tab != 0 && matches!(self.row(), Row::Proxy | Row::Url) =>
                 {
@@ -658,6 +664,15 @@ impl Panel {
                         .map(masked)
                         .unwrap_or_else(|| "Указать адрес".into()),
                 ),
+                Row::Legacy if kind == Kind::App => (
+                    "Legacy login",
+                    if self.config.app_legacy_login {
+                        "●  Старый экран входа"
+                    } else {
+                        "○  По умолчанию"
+                    }
+                    .into(),
+                ),
                 Row::Legacy => (
                     "Legacy login",
                     if self.config.legacy_login {
@@ -681,7 +696,7 @@ impl Panel {
             let marker = if active { "▸" } else { " " };
             let text = format!("{marker}  {name:<13} {}", fit(&value, w - 19));
             line(
-                4 + i as u16,
+                10 - self.rows().len() as u16 + i as u16,
                 if active { MINT } else { WHITE },
                 if active { FOCUS } else { INK },
                 &text,
@@ -729,6 +744,7 @@ impl Panel {
             let hint = match self.row() {
                 Row::Proxy | Row::Url if self.tab != 0 => "C · скопировать и включить URL из CLI",
                 Row::Proxy | Row::Url => "Пример  socks5://127.0.0.1:1080",
+                Row::Legacy if kind == Kind::App => "Enter · переключить вход только для Desktop",
                 Row::Legacy => "Отдельный процесс · Google OAuth",
                 Row::Exe => "Путь к исполняемому файлу",
                 Row::File if kind == Kind::App => "resources/bin/language_server",
@@ -777,6 +793,26 @@ impl Panel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn desktop_login_row_and_navigation() {
+        let mut panel = Panel::new(Settings::default());
+        let mut press = |key: Key| {
+            panel.event(Event::Key(key.into())).unwrap();
+            panel.row()
+        };
+        assert!(press(Key::Char('2')) == Row::Proxy);
+        assert!(press(Key::Up) == Row::Launch);
+        assert!(press(Key::Right) == Row::Launch);
+        assert!(press(Key::Down) == Row::Proxy);
+        assert!(press(Key::Left) == Row::Proxy);
+        assert!(press(Key::Up) == Row::Launch);
+        assert!(press(Key::Up) == Row::Inspect);
+        assert!(press(Key::Up) == Row::Legacy);
+        assert!(press(Key::Left) == Row::Legacy);
+        assert!(press(Key::Right) == Row::Legacy);
+        assert!(press(Key::Right) == Row::Proxy);
+    }
+
     #[test]
     fn completion_cycles_and_descends() {
         let root = tempfile::tempdir().unwrap();

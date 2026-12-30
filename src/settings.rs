@@ -18,6 +18,8 @@ pub struct Settings {
     pub app: Profile,
     pub ide: Profile,
     pub legacy_login: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub app_legacy_login: bool,
 }
 
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
