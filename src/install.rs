@@ -168,12 +168,12 @@ pub fn run(args: Vec<OsString>, uninstall: bool) -> Result<()> {
         }
     }
     let mut replacements: Vec<(PathBuf, Option<PathBuf>)> = Vec::new();
-    for name in ["pagy", "antigravity-region-fix"] {
+    for name in ["pagy", "ppagy", "antigravity-region-fix"] {
         let name = format!("{name}{}", env::consts::EXE_SUFFIX);
         let from = source.join(&name);
         ensure!(
             from.is_file(),
-            "Build both binaries first; missing {}",
+            "Build all binaries first; missing {}",
             from.display()
         );
         replacements.push((bin.join(name), Some(from)));
@@ -297,6 +297,6 @@ pub fn run(args: Vec<OsString>, uninstall: bool) -> Result<()> {
             bin.display()
         );
     }
-    println!("Try: pagy --help");
+    println!("Try: ppagy");
     Ok(())
 }

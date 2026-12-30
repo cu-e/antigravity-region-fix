@@ -17,6 +17,8 @@ tempfile = "3"
 dirs = "6"
 walkdir = "2"
 plist = "1"
+crossterm = { version = "0.28.1", default-features = false, features = ["events", "windows", "bracketed-paste"] }
+unicode-width = "0.2"
 
 [profile.release]
 lto = true

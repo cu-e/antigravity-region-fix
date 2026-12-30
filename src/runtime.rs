@@ -1,4 +1,5 @@
 use crate::engine::{self, Kind, State};
+use crate::settings::{validate_proxy, Settings};
 use anyhow::{bail, ensure, Context, Result};
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
@@ -34,12 +35,11 @@ pub fn lock() -> Result<File> {
 }
 
 pub fn resolve(kind: Kind, explicit: Option<PathBuf>) -> Result<PathBuf> {
-    let key = match kind {
-        Kind::Cli => "PAGY_AGY",
-        Kind::App => "PAGY_APP",
-        Kind::Ide => "PAGY_IDE",
-    };
-    if let Some(path) = explicit.or_else(|| env::var_os(key).map(PathBuf::from)) {
+    Settings::load()?.target(kind, explicit)
+}
+
+pub(crate) fn discover(kind: Kind, explicit: Option<PathBuf>) -> Result<PathBuf> {
+    if let Some(path) = explicit {
         ensure!(path.is_file(), "Not a file: {}", path.display());
         return Ok(path.canonicalize()?);
     }
@@ -141,7 +141,7 @@ pub fn resolve(kind: Kind, explicit: Option<PathBuf>) -> Result<PathBuf> {
             }
         }
     }
-    bail!("{} not found. Set {key} to the target file", kind.name())
+    bail!("{} not found. Configure its path in ppagy", kind.name())
 }
 
 pub fn process_root(path: &Path, kind: Kind) -> PathBuf {
@@ -294,15 +294,26 @@ pub fn prepare_cli(path: &Path) -> Result<()> {
     engine::atomic_write(&cached, &serde_json::to_vec(&final_stamp)?, None)?;
     Ok(())
 }
-fn launch_options(args: Vec<OsString>) -> Result<(Vec<OsString>, Option<OsString>)> {
+struct LaunchOptions {
+    forwarded: Vec<OsString>,
+    proxy: Option<OsString>,
+    legacy_login: bool,
+}
+
+fn launch_options(args: Vec<OsString>) -> Result<LaunchOptions> {
     let mut forwarded = Vec::new();
     let mut proxy = None;
+    let mut legacy_login = false;
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         if arg == "--" {
             forwarded.push(arg);
             forwarded.extend(args);
             break;
+        }
+        if arg == "--legacy-login" {
+            legacy_login = true;
+            continue;
         }
         let value = if arg == "--proxy" {
             Some(args.next().context("Missing URL after --proxy")?)
@@ -313,43 +324,84 @@ fn launch_options(args: Vec<OsString>) -> Result<(Vec<OsString>, Option<OsString
         };
         if let Some(value) = value {
             let url = value.to_str().context("Proxy URL must be UTF-8")?;
-            ensure!(
-                ["socks5://", "socks5h://", "http://", "https://"]
-                    .iter()
-                    .any(|prefix| url
-                        .strip_prefix(prefix)
-                        .is_some_and(|rest| !rest.is_empty()))
-                    && !url.chars().any(char::is_whitespace),
-                "--proxy requires a socks5://, socks5h://, http:// or https:// URL"
-            );
+            validate_proxy(url, Kind::Cli)?;
             proxy = Some(value);
         } else {
             forwarded.push(arg);
         }
     }
-    Ok((forwarded, proxy))
+    Ok(LaunchOptions {
+        forwarded,
+        proxy,
+        legacy_login,
+    })
 }
 
 pub fn launch(args: Vec<OsString>) -> Result<()> {
-    let (args, proxy) = launch_options(args)?;
-    let path = resolve(Kind::Cli, None)?;
+    let options = launch_options(args)?;
+    let settings = Settings::load()?;
+    let path = settings.launcher(Kind::Cli)?;
+    let proxy = options
+        .proxy
+        .as_deref()
+        .and_then(|v| v.to_str())
+        .or_else(|| settings.cli.active_proxy());
     prepare_cli(&path)?;
     let mut command = Command::new(path);
-    command.args(args);
-    if let Some(proxy) = proxy {
-        for key in [
-            "HTTPS_PROXY",
-            "HTTP_PROXY",
-            "ALL_PROXY",
-            "https_proxy",
-            "http_proxy",
-            "all_proxy",
-        ] {
-            command.env(key, &proxy);
-        }
-        // An explicit proxy takes precedence over inherited bypass rules.
-        command.env("NO_PROXY", "").env("no_proxy", "");
+    let legacy = options.legacy_login || settings.legacy_login;
+    if legacy {
+        command.env("AGY_UNIFIED_LOGIN", "false");
     }
+    // A shared server can retain a previous login mode or proxy environment.
+    let mut flags = options.forwarded.iter().take_while(|arg| *arg != "--");
+    if (legacy || settings.cli.enabled)
+        && !flags.any(|arg| arg == "--no-server" || arg == "--server")
+    {
+        command.arg("--no-server");
+    }
+    command.args(options.forwarded);
+    if let Some(url) = proxy {
+        proxy_env(&mut command, url);
+    }
+    run(command)
+}
+
+fn proxy_env(command: &mut Command, url: &str) {
+    for key in [
+        "HTTPS_PROXY",
+        "HTTP_PROXY",
+        "ALL_PROXY",
+        "https_proxy",
+        "http_proxy",
+        "all_proxy",
+    ] {
+        command.env(key, url);
+    }
+    command.env("NO_PROXY", "").env("no_proxy", "");
+}
+
+pub fn launch_desktop(kind: Kind, args: Vec<OsString>) -> Result<()> {
+    ensure!(kind != Kind::Cli, "Expected app or ide");
+    let settings = Settings::load()?;
+    let path = settings.launcher(kind)?;
+    ensure!(
+        env::var_os("PPAGY_DESKTOP_LAUNCHER").as_deref() != Some(path.as_os_str()),
+        "Recursive ppagy launch. Select the application executable instead of its wrapper"
+    );
+    let mut command = Command::new(&path);
+    command.env("PPAGY_DESKTOP_LAUNCHER", &path);
+    if let Some(url) = settings.profile(kind).active_proxy() {
+        proxy_env(&mut command, url);
+        let server = url
+            .trim_end_matches('/')
+            .replacen("socks5h://", "socks5://", 1);
+        command.arg(format!("--proxy-server={server}"));
+    }
+    command.args(args);
+    run(command)
+}
+
+fn run(mut command: Command) -> Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -375,7 +427,7 @@ pub fn manage(args: Vec<OsString>) -> Result<()> {
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         if arg == "--help" || arg == "-h" {
-            println!("antigravity-region-fix [--path-cli FILE] [--path-app FILE] [--path-ide FILE] <status|patch|restore> [all|cli|app|ide]\nUse pagy to patch and launch agy with all original arguments.\nExperimental software; MIT; no warranty.");
+            println!("antigravity-region-fix [--path-cli FILE] [--path-app FILE] [--path-ide FILE] <status|patch|restore> [all|cli|app|ide]\nUse pagy [--legacy-login] [--proxy URL] [agy arguments] to patch and launch agy.\nExperimental software; MIT; no warranty.");
             return Ok(());
         }
         if arg == "--version" {

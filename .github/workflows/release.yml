@@ -41,7 +41,7 @@ jobs:
           mkdir -p bundle/bin
           suffix=""
           if [ "$RUNNER_OS" = "Windows" ]; then suffix=".exe"; fi
-          cp "target/release/pagy$suffix" "target/release/antigravity-region-fix$suffix" bundle/bin/
+          cp "target/release/pagy$suffix" "target/release/ppagy$suffix" "target/release/antigravity-region-fix$suffix" bundle/bin/
           cp README.md README.ru.md LICENSE THIRD_PARTY_NOTICES.md TESTING.md install.sh install.ps1 bundle/
           cp -R licenses bundle/
 
@@ -66,6 +66,7 @@ jobs:
 
           # Standalone binaries
           cp "target/release/pagy$suffix" "release-assets/pagy-${{ matrix.target_slug }}$suffix"
+          cp "target/release/ppagy$suffix" "release-assets/ppagy-${{ matrix.target_slug }}$suffix"
           cp "target/release/antigravity-region-fix$suffix" "release-assets/antigravity-region-fix-${{ matrix.target_slug }}$suffix"
 
       - name: Build Windows one-click installer (.exe)

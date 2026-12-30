@@ -564,6 +564,7 @@ fn main() {
     for arg in std::env::args_os().skip(1) { println!("{}", encode(&arg)); }
     println!("cwd:{}",encode(std::env::current_dir().unwrap().as_os_str()));
     println!("env:{}",std::env::var("PAGY_TEST_MARKER").unwrap());
+    println!("unified:{}",std::env::var("AGY_UNIFIED_LOGIN").unwrap_or_default());
     for key in ["HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "https_proxy", "http_proxy", "all_proxy", "NO_PROXY", "no_proxy"] {
         println!("proxy:{key}={}",std::env::var(key).unwrap_or_default());
     }
@@ -638,6 +639,37 @@ fn main() {
 
     let wrapper = env!("CARGO_BIN_EXE_pagy");
     let proxy = "socks5://test:password@127.0.0.1:1080";
+    let encoded_args = |args: &[&str]| {
+        args.iter()
+            .map(|s| {
+                s.as_bytes()
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\ncwd:"
+    };
+    let login_probe = |args: &[&str]| {
+        let output = Command::new(wrapper)
+            .args(args)
+            .env("PAGY_AGY", &executable)
+            .env("PAGY_STATE_DIR", dir.path().join("state"))
+            .env("PAGY_TEST_MARKER", "value")
+            .env("AGY_UNIFIED_LOGIN", "true")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(19));
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let legacy = login_probe(&["--proxy", proxy, "--legacy-login", "models"]);
+    assert!(legacy.contains("unified:false\n"));
+    assert!(legacy.contains(&format!("proxy:HTTPS_PROXY={proxy}\n")));
+    assert!(legacy.starts_with(&encoded_args(&["--no-server", "models"])));
+    let literal = login_probe(&["--", "--legacy-login"]);
+    assert!(literal.contains("unified:true\n"));
+    assert!(literal.starts_with(&encoded_args(&["--", "--legacy-login"])));
     for options in [
         vec!["--proxy", proxy],
         vec!["--proxy=socks5://test:password@127.0.0.1:1080"],
@@ -667,15 +699,9 @@ fn main() {
         }
         assert!(stdout.contains("proxy:NO_PROXY=\n"));
         assert!(stdout.contains("proxy:no_proxy=\n"));
-        let forwarded = ["--model", "example", "--", "--proxy", "literal"]
-            .map(|s| {
-                s.as_bytes()
-                    .iter()
-                    .map(|b| format!("{b:02x}"))
-                    .collect::<String>()
-            })
-            .join("\n");
-        assert!(stdout.starts_with(&(forwarded + "\n")));
+        assert!(stdout.starts_with(&encoded_args(&[
+            "--model", "example", "--", "--proxy", "literal"
+        ])));
     }
     for options in [
         vec!["--proxy"],
@@ -688,6 +714,69 @@ fn main() {
         assert!(stderr.contains("proxy"));
         assert!(!stderr.contains("secret"));
     }
+    let settings = serde_json::json!({
+        "cli":{"executable":executable,"enabled":true,"proxy":proxy},
+        "legacy_login":true,
+        "app":{"executable":executable,"enabled":true,"proxy":"socks5h://localhost:6789"},
+        "ide":{"executable":executable,"enabled":false,"proxy":"https://ignored:1234"}
+    });
+    let config_file = dir.path().join("state/panel.json");
+    fs::write(&config_file, settings.to_string()).unwrap();
+    let panel = env!("CARGO_BIN_EXE_ppagy");
+    let probe = |program: &str, options: &[&str]| {
+        let output = Command::new(program)
+            .args(options)
+            .env_remove("PAGY_AGY")
+            .env("PAGY_STATE_DIR", dir.path().join("state"))
+            .env("PAGY_TEST_MARKER", "test")
+            .env("HTTPS_PROXY", "inherited")
+            .output()
+            .unwrap();
+        assert_eq!(
+            output.status.code(),
+            Some(19),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let cli = probe(wrapper, &["models"]);
+    assert!(cli.starts_with(&encoded_args(&["--no-server", "models"])));
+    assert!(cli.contains("unified:false\n"));
+    assert!(cli.contains(&format!("proxy:HTTPS_PROXY={proxy}\n")));
+    let override_url = probe(
+        panel,
+        &["cli", "--proxy=http://other:1000", "--no-server", "models"],
+    );
+    assert!(override_url.contains("proxy:HTTPS_PROXY=http://other:1000\n"));
+    assert!(override_url.starts_with(&encoded_args(&["--no-server", "models"])));
+    assert_eq!(cli, probe(wrapper, &["models"]));
+    let app = probe(panel, &["app", "file with spaces"]);
+    assert!(app.starts_with(&encoded_args(&[
+        "--proxy-server=socks5://localhost:6789",
+        "file with spaces"
+    ])));
+    assert!(app.contains("proxy:HTTPS_PROXY=socks5h://localhost:6789\n"));
+    assert!(!app.contains("password"));
+    let ide = probe(panel, &["ide", "--new-window"]);
+    assert!(ide.starts_with(&encoded_args(&["--new-window"])));
+    assert!(ide.contains("proxy:HTTPS_PROXY=inherited\n"));
+    let show = Command::new(panel)
+        .arg("show")
+        .env("PAGY_STATE_DIR", dir.path().join("state"))
+        .output()
+        .unwrap();
+    assert!(show.status.success());
+    assert!(!String::from_utf8(show.stdout).unwrap().contains("password"));
+    fs::write(config_file, r#"{"cli":{"enabled":"mypassword"}}"#).unwrap();
+    let broken = Command::new(wrapper)
+        .env("PAGY_STATE_DIR", dir.path().join("state"))
+        .output()
+        .unwrap();
+    assert_eq!(broken.status.code(), Some(1));
+    assert!(!String::from_utf8(broken.stderr)
+        .unwrap()
+        .contains("mypassword"));
 }
 
 #[test]
@@ -717,7 +806,10 @@ fn native_installer_is_reversible_and_rejects_unrelated_commands() {
             .status
             .success()
     );
+    let panel = bin.join(format!("ppagy{}", std::env::consts::EXE_SUFFIX));
+    assert!(panel.is_file());
     let removed = run(&["uninstall".as_ref()]);
+    assert!(!panel.exists());
     assert!(
         removed.status.success(),
         "{}",

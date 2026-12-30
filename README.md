@@ -8,6 +8,7 @@ A tool to bypass client-side regional restrictions in Antigravity (CLI, Desktop 
 
 ## Components
 
+- **`ppagy`** — Patch Panel for CLI, Desktop and IDE launch settings.
 - **`pagy`** — Transparent wrapper for the `agy` CLI. Verifies and applies patches on launch, forwarding all arguments to the original binary.
 - **`antigravity-region-fix`** — Management utility to inspect, patch, and restore the CLI, desktop application, and IDE.
 
@@ -25,7 +26,7 @@ Download the release for your platform from [Releases](https://github.com/cu-e/a
   ```sh
   sh install.sh
   ```
-  Standalone executable binaries (`pagy` and `antigravity-region-fix`) are also provided directly in the release assets.
+  Standalone executable binaries (`pagy`, `ppagy` and `antigravity-region-fix`) are also provided directly in the release assets.
 
 Default install locations:
 
@@ -55,9 +56,28 @@ On Windows:
 
 ## Usage
 
+### Persistent proxies and application paths
+
+Run `ppagy` in a terminal. Select CLI, Desktop or IDE with **← →** or **1 / 2 / 3**. Use **↑ ↓** to select a row, **Enter** to edit or save, **Esc** to cancel and **Q** to quit. The panel uses Russian labels.
+
+- Enter a **URL** such as `socks5://127.0.0.1:1080` to enable that profile. **Space** on **Прокси** toggles **● / ○** without deleting the URL. On Desktop or IDE press **C** on either row to copy and enable the CLI URL. The profiles are independent.
+- Enable **Legacy login** for persistent Google OAuth. An enabled CLI proxy or legacy login adds `--no-server` unless you explicitly select a server mode.
+- Set **Приложение** to the executable. Desktop and IDE have a separate **Файл патча** path for `language_server` or `main.js`. **Tab / Shift+Tab** cycle through matching paths. **Ctrl+U** clears a field. Save an empty path to restore discovery, or an empty URL to remove it. Explicit `--path-*` options and `PAGY_*` variables override saved paths.
+
+```sh
+ppagy show  # print profiles with credentials masked
+pagy        # CLI
+ppagy app   # Desktop
+ppagy ide   # IDE
+```
+
+Quit running instances before relaunching. For Linux menu entries, use the absolute path to `ppagy` followed by `app` or `ide` in the shortcut's `Exec` line and preserve the original file arguments. Launching the original executable directly skips the profile. The launcher passes proxy environment variables to child processes and `--proxy-server` to Electron. Use a URL without credentials for Desktop and IDE. Disabled profiles inherit the existing environment.
+
+Saved URLs are plaintext in `panel.json` in the state directory (typically `~/.local/state/antigravity-region-fix` on Linux, file mode `0600`). Uninstall keeps this file. For a one-time CLI override, use `--proxy` to avoid writing the URL to the file.
+
 ### CLI Wrapper
 
-Use `pagy` as a drop-in replacement for `agy`. Arguments and flags other than the wrapper’s `--proxy` option are forwarded directly:
+Use `pagy` as a drop-in replacement for `agy`. Arguments and flags other than `--proxy` and `--legacy-login` are forwarded directly:
 
 ```sh
 pagy
@@ -65,6 +85,17 @@ pagy --help
 pagy models
 pagy --mode plan --print "Hello"
 ```
+
+### Location error during sign-in
+
+For a personal account on CLI 1.6, try `pagy --legacy-login` and select
+**Google OAuth**. Run `pagy --legacy-login models` to check the model list.
+
+This option sets `AGY_UNIFIED_LOGIN=false` for the child process and adds
+`--no-server` to avoid reusing a server with different login settings.
+You can also save this choice in `ppagy`. For enterprise SSO, keep
+using plain `pagy`. Changing the login flow does not guarantee account
+or model access.
 
 ### Proxy
 
@@ -75,9 +106,8 @@ pagy --proxy 'socks5://host:1080' --model gemini-3.8-flash-high
 
 `--proxy=URL` and the `socks5h://`, `http://`, `https://` schemes are also accepted.
 The option sets proxy environment variables for the launched CLI only, overriding
-inherited proxies and `NO_PROXY`. Without it, the environment is unchanged.
-Arguments after `--` are forwarded literally. The wrapper does not save the
-password to settings, but your shell may record the command in its history.
+inherited proxies and `NO_PROXY`. Without it, the CLI profile or inherited settings apply.
+Arguments after `--` are forwarded literally. The wrapper does not save the password from this flag, but your shell may record the command in its history.
 
 ### Patch Management
 
@@ -126,8 +156,7 @@ already uses for Code Assist requests. Merely replacing that hostname does not
 establish a fix. `USE_AICODE=false` and the two reachable local proxy listeners
 also did not resolve the Gemini generation error in this environment. For Gemini,
 a network route accepted by Google's API is still required; verify it with a real
-Gemini prompt before claiming success. Standard `HTTPS_PROXY` / `HTTP_PROXY`
-variables are inherited by `pagy`; no proxy is selected automatically.
+Gemini prompt before claiming success. Without an active profile or an explicit override, `pagy` inherits the standard proxy variables.
 
 ## Paths & Environment Variables
 

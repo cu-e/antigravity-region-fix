@@ -25,7 +25,7 @@ jobs:
           mkdir -p dist/native/bin
           suffix=""
           if [ "$RUNNER_OS" = "Windows" ]; then suffix=".exe"; fi
-          cp "target/release/pagy$suffix" "target/release/antigravity-region-fix$suffix" dist/native/bin/
+          cp "target/release/pagy$suffix" "target/release/ppagy$suffix" "target/release/antigravity-region-fix$suffix" dist/native/bin/
           cp README.md README.ru.md LICENSE THIRD_PARTY_NOTICES.md TESTING.md install.sh install.ps1 dist/native/
           cp -R licenses dist/native/
       - uses: actions/upload-artifact@v4

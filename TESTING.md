@@ -2,6 +2,18 @@
 
 Date: September 13, 2026. Version: 0.2.0.
 
+## Patch Panel — December 31, 2026
+
+- All 29 tests passed on Linux x64. Formatting, Clippy, release builds and cross-target checks for Windows x64 MSVC and macOS ARM64 passed. Cargo still reports the platform-specific `plist` warning on Linux.
+- A terminal session in an isolated state directory exercised paste, arrow navigation, URL copying, the legacy login toggle, Unicode and space-containing path completion, save, exit and reload. The settings file had mode 0600. The installed launcher passed distinct URLs and file arguments from the two Linux menu entries to test executables.
+- A loopback HTTP proxy recorded CONNECT requests from a copy of CLI 1.6.6 during update checks and from isolated headless Desktop and IDE instances during startup. The listener deliberately returned HTTP 503 without forwarding traffic. These checks cover proxy selection, not authenticated API access, all possible network traffic or a live SOCKS proxy.
+
+## CLI sign-in compatibility — December 31, 2026
+
+- Linux x64 CLI 1.6.0 and 1.6.6 have separate sign-in paths. Unified plan selection calls `checkConsumerPlanEligibility`. The existing patch targets `handleAuthResult.func1` in the earlier flow. No additional binary edits were introduced.
+- In isolated profiles, both versions offered Google and enterprise SSO by default. With `pagy --legacy-login`, both offered Google OAuth and Google Cloud project options. Selecting Google OAuth produced a browser sign-in URL. The test stopped there, before account authorization, eligibility validation or generation.
+- The native launcher test checks that the option sets `AGY_UNIFIED_LOGIN=false` for the child, passes `--no-server`, works with `--proxy` and remains literal after `--`.
+
 ## CLI compatibility update — December 31, 2026
 
 - The previous matcher found zero matches on Linux x64 CLI 1.6.0 and 1.6.6. In `handleAuthResult.func1`, the first stack result from `IneligibilityFromResult` now goes to `[rsp+0xa0]`. Both the original and patched signatures accept this slot and the earlier `[rsp+0xa8]` slot. All other instruction checks remain unchanged.
