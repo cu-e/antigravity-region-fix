@@ -1,3 +1,5 @@
+#[path = "ppagy/limits.rs"]
+mod limits;
 #[path = "ppagy/version.rs"]
 mod version;
 
@@ -79,6 +81,26 @@ fn run() -> Result<()> {
         Some("cli") => runtime::launch(args.collect()),
         Some("app" | "desktop") => runtime::launch_desktop(Kind::App, args.collect()),
         Some("ide") => runtime::launch_desktop(Kind::Ide, args.collect()),
+        Some("usage" | "limits") => {
+            let flag = args.next();
+            ensure!(
+                args.next().is_none() && flag.as_ref().is_none_or(|v| v == "--json"),
+                "ppagy usage [--json]"
+            );
+            limits::print_usage(flag.is_some())
+        }
+        Some("serve") => {
+            let port = match args.next() {
+                None => 17873,
+                Some(flag) if flag == "--port" => args
+                    .next()
+                    .and_then(|v| v.to_str()?.parse::<u16>().ok())
+                    .context("ppagy serve --port PORT")?,
+                _ => bail!("ppagy serve [--port PORT]"),
+            };
+            ensure!(args.next().is_none(), "ppagy serve [--port PORT]");
+            antigravity_region_fix::usage::serve(port)
+        }
         Some("scan") => {
             let arg = args.next().unwrap_or_else(|| "all".into());
             ensure!(args.next().is_none(), "ppagy scan [cli|app|ide|all]");
@@ -120,10 +142,11 @@ fn run() -> Result<()> {
             Ok(())
         }
         Some("--help" | "-h") => {
+            println!("ppagy usage [--json]  Остаток лимитов (U в панели)\nppagy serve [--port PORT]  Виджет · 127.0.0.1:17873/v1/usage\npagy session --help   Управление входом");
             println!("ppagy                 Patch Panel\nppagy show            Профили без паролей\nppagy scan [cli|app|ide|all]   Автопоиск и проверка файлов\nppagy cli|app|ide …   Запустить с сохранённым профилем\nppagy app --legacy-login       Старый экран входа Desktop на один запуск");
             Ok(())
         }
-        Some(_) => bail!("ppagy [show|scan|cli|app|ide]"),
+        Some(_) => bail!("ppagy [show|scan|usage|serve|cli|app|ide]"),
         None => {
             ensure!(
                 io::stdin().is_terminal() && io::stdout().is_terminal(),
@@ -544,6 +567,11 @@ impl Panel {
             match k {
                 Key::Char('q' | 'Q' | 'й' | 'Й') | Key::Esc => return Ok(Action::Quit),
                 Key::Char('a' | 'A' | 'ф' | 'Ф') => self.detect_paths()?,
+                Key::Char('u' | 'U' | 'г' | 'Г') => {
+                    if limits::view()? {
+                        return Ok(Action::Quit);
+                    }
+                }
                 Key::Left | Key::BackTab => self.switch_tab((self.tab + 2) % 3),
                 Key::Right | Key::Tab => self.switch_tab((self.tab + 1) % 3),
                 Key::Char(c @ '1'..='3') => self.switch_tab((c as u8 - b'1') as usize),
@@ -778,7 +806,7 @@ impl Panel {
             FAINT,
             INK,
             if self.editor.is_none() && self.confirm.is_none() {
-                "A · вернуть автопоиск путей"
+                "A · автопоиск путей   U · лимиты"
             } else {
                 ""
             },

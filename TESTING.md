@@ -2,6 +2,12 @@
 
 Date: September 13, 2026. Version: 0.2.0.
 
+## Named accounts and quota — December 31, 2026
+
+- All 49 tests passed on Linux x64. Formatting, Clippy, release builds and cross-target checks for Windows x64 MSVC and macOS ARM64 passed.
+- A CLI fixture exercised initial sign-in, naming an active account, confirmed switching, a mismatched account, keyring failures, logout and removal. The real CLI 1.6.6 was used for read-only status and quota checks. No real account was signed out.
+- In a 17-line terminal the release panel loaded both model groups, refreshed and returned to the main view. Four concurrent HTTP reads returned the same snapshot. Tests covered missing and zero limits, invalid percentages, redaction, session cache invalidation, denied origins and rejected writes.
+
 ## Desktop Legacy login — December 31, 2026
 
 - On Linux x64, four isolated launches of the original Desktop 2.43.1 verified the UI. A default launch and a launch after disabling the Desktop toggle showed **Use enterprise SSO**. Both `ppagy app --legacy-login` and the saved Desktop setting showed **Use Business Account**. The language server inherited the expected login flag and the local proxy address.

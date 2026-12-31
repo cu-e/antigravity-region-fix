@@ -56,6 +56,34 @@ On Windows:
 
 ## Usage
 
+### Accounts and quota
+
+```sh
+pagy session add personal    # name the current account or sign in
+pagy session add work        # offer to switch accounts using agy
+pagy session list            # ● marks the active profile
+pagy session use personal    # select the profile and verify the sign-in
+pagy session status
+pagy session remove work     # forget the name and stay signed in
+pagy session logout          # sign out of the shared agy session
+```
+
+[Native agy sign-in](https://antigravity.google/docs/install/) is shared across local clients. One account is active at a time. `sessions.json` stores only local names and hashes of email addresses for verification. The CLI handles tokens. Switching accounts requires confirming sign-out and signing in again. If you select a different address, agy stays signed in to that account and pagy reports the mismatch without changing the saved profile. Use `--no-browser` with `add` or `use` for terminal sign-in. The `--yes` flag confirms sign-out without prompting and can affect Desktop and IDE sessions.
+
+Press **U** in `ppagy` to see remaining quota by model group for the active account. **R** refreshes, the arrow keys scroll and **Esc** returns to the panel. Use `ppagy usage` in a terminal or `ppagy usage --json` in scripts. This requires [agy usage --json](https://antigravity.google/docs/cli/reference/) and uses the CLI proxy settings.
+
+### Local widget API
+
+Start `ppagy serve` in a dedicated terminal. Keep it running while using the endpoint. Use `--port 18080` for a different port. Test the default endpoint from another terminal.
+
+```sh
+curl -fsS http://127.0.0.1:17873/v1/usage
+```
+
+The response includes `version` (1), `updated_at` (Unix seconds) and `groups[]`. Each group has a `name` and `buckets[]`. Each bucket reports the `window` such as `5h` or `weekly`, `remaining_percent` from 0 to 100 and a `reset_time` timestamp with time zone. Unknown values are `null`. Errors return HTTP 503. The server caches results for up to 60 seconds and failures for 10 seconds.
+
+The read-only service binds to `127.0.0.1`. Local processes can read the quota without a password. Responses omit email addresses, profile names, tokens and proxy settings. Widgets that run commands can use `ppagy usage --json` without a server.
+
 ### Persistent proxies and application paths
 
 Run `ppagy` in a terminal. Select CLI, Desktop or IDE with **← →** or **1 / 2 / 3**. Use **↑ ↓** to select a row, **Enter** to edit or save, **Esc** to cancel and **Q** to quit. The panel uses Russian labels.

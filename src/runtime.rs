@@ -349,6 +349,12 @@ fn launch_options(args: Vec<OsString>) -> Result<LaunchOptions> {
 }
 
 pub fn launch(args: Vec<OsString>) -> Result<()> {
+    if args
+        .first()
+        .is_some_and(|s| s == "session" || s == "sessions")
+    {
+        return crate::session::manage(&args[1..]);
+    }
     let options = launch_options(args)?;
     let settings = Settings::load()?;
     let path = settings.launcher(Kind::Cli)?;
@@ -375,6 +381,20 @@ pub fn launch(args: Vec<OsString>) -> Result<()> {
         proxy_env(&mut command, url, "");
     }
     run(command)
+}
+
+// Account and usage commands run the installed CLI without modifying it.
+pub(crate) fn account_cli() -> Result<Command> {
+    let settings = Settings::load()?;
+    let mut command = Command::new(settings.launcher(Kind::Cli)?);
+    command.arg("--no-server");
+    if settings.legacy_login {
+        command.env("AGY_UNIFIED_LOGIN", "false");
+    }
+    if let Some(url) = settings.cli.active_proxy() {
+        proxy_env(&mut command, url, "");
+    }
+    Ok(command)
 }
 
 fn proxy_env(command: &mut Command, url: &str, no_proxy: &str) {
